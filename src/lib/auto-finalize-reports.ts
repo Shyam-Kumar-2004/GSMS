@@ -51,14 +51,16 @@ export async function computeRecruiterDailyMetrics(
   const interviewsScheduled = interviews.filter((i) => i.status !== "CANCELLED").length;
   const interviewsAttended = interviews.filter((i) => i.status === "ATTENDED").length;
   const noShow = interviews.filter((i) => i.status === "NO_SHOW").length;
-  const selected = candidates.filter((c) => c.status === "SELECTED" || c.status === "JOINED").length;
+  const selected = candidates.filter((c) =>
+    ["TO_BE_JOINED", "SELECTED", "OFFERED", "JOINED", "BILLED"].includes(c.status)
+  ).length;
   const rejected = candidates.filter((c) => c.status === "REJECTED").length;
-  const joined = candidates.filter((c) => c.status === "JOINED").length;
+  const joined = candidates.filter((c) => ["JOINED", "BILLED"].includes(c.status)).length;
   const pending = Math.max(totalSourced - selected - rejected, 0);
 
   const dailyTarget = latestTarget?.sourcingTarget ?? 10;
   const achievementPct =
-    dailyTarget > 0 ? Math.round((totalSourced / dailyTarget) * 1000) / 10 : 0;
+    dailyTarget > 0 ? Math.round((joined / dailyTarget) * 1000) / 10 : 0;
 
   return {
     totalSourced,
@@ -171,5 +173,47 @@ export async function autoFinalizeExpiredDraftReports(organizationId: string): P
   } catch (err) {
     console.error("autoFinalizeExpiredDraftReports error:", err);
     return 0;
+  }
+}
+
+/**
+ * Dynamically attaches/updates a recruiter's daily report whenever a candidate is added or imported.
+ * Reports are live activity records with no manual approval/return/reject gate.
+ */
+export async function syncDailyReportForRecruiter(
+  organizationId: string,
+  recruiterId: string,
+  managerId: string,
+  reportDate: string
+): Promise<void> {
+  try {
+    const metrics = await computeRecruiterDailyMetrics(organizationId, recruiterId, reportDate);
+    await prisma.dailyReport.upsert({
+      where: {
+        recruiterId_reportDate: {
+          recruiterId,
+          reportDate,
+        },
+      },
+      update: {
+        ...metrics,
+        status: "SUBMITTED",
+        submittedAt: new Date(),
+      },
+      create: {
+        organizationId,
+        reportDate,
+        recruiterId,
+        managerId,
+        ...metrics,
+        status: "SUBMITTED",
+        cutoffStatus: "ON_TIME",
+        isLocked: false,
+        submittedAt: new Date(),
+        remarks: "Automatically synced from daily candidate activity.",
+      },
+    });
+  } catch (err) {
+    console.error("syncDailyReportForRecruiter error:", err);
   }
 }

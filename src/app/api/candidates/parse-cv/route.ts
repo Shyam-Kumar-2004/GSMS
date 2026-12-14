@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import path from "path";
 import { requireApiUser } from "@/lib/auth";
-import { extractTextFromCv, parseCvText } from "@/lib/cv-parser";
+import { extractTextFromCv, parseCvText, scoreCvParse } from "@/lib/cv-parser";
 
 const MAX_CV_BYTES = Number(process.env.MAX_UPLOAD_SIZE_BYTES || 5 * 1024 * 1024);
 const PARSEABLE_EXTS = new Set([".pdf", ".docx", ".txt"]);
@@ -40,12 +40,18 @@ export async function POST(request: Request) {
       return NextResponse.json({
         parsed: null,
         fieldsFound: [],
+        parseScore: {
+          score: 0,
+          grade: "Low",
+          issues: ["No selectable text found (may be a scanned image PDF)"],
+        },
         warning:
           "CV attached, but no selectable text was found (it may be a scanned image PDF). Please fill fields manually.",
       });
     }
 
     const parsed = parseCvText(text);
+    const parseScore = scoreCvParse(parsed, text);
     const fieldsFound = Object.entries(parsed)
       .filter(([, value]) => Boolean(value))
       .map(([key]) => key);
@@ -53,6 +59,7 @@ export async function POST(request: Request) {
     return NextResponse.json({
       parsed,
       fieldsFound,
+      parseScore,
     });
   } catch (err) {
     console.error("CV parse error:", err);

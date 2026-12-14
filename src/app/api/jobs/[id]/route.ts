@@ -10,7 +10,7 @@ export async function PATCH(
   request: Request,
   context: { params: Promise<{ id: string }> }
 ) {
-  const auth = await requireApiUser(["MANAGER", "SUPER_ADMIN"]);
+  const auth = await requireApiUser(["MANAGER", "BUSINESS_HEAD", "SUPER_ADMIN"]);
   if ("error" in auth) return auth.error;
   const { user } = auth;
   const { id } = await context.params;
@@ -20,12 +20,6 @@ export async function PATCH(
   });
   if (!existing) {
     return NextResponse.json({ error: "Job requirement not found." }, { status: 404 });
-  }
-  if (user.role === "MANAGER" && existing.assignedManagerId !== user.managerId) {
-    return NextResponse.json(
-      { error: "You can only edit job requirements assigned to your team." },
-      { status: 403 }
-    );
   }
 
   try {
@@ -38,10 +32,17 @@ export async function PATCH(
       rawBody = {
         clientId: String(fd.get("clientId") || ""),
         title: String(fd.get("title") || ""),
-        description: String(fd.get("description") || ""),
+        department: String(fd.get("department") ?? existing.department ?? ""),
+        description: String(fd.get("description") ?? existing.description ?? ""),
         location: String(fd.get("location") || ""),
         openings: Number(fd.get("openings") || 1),
-        status: String(fd.get("status") || "OPEN"),
+        salary: String(fd.get("salary") ?? existing.salary ?? ""),
+        employeeBenefits: String(fd.get("employeeBenefits") ?? existing.employeeBenefits ?? ""),
+        qualification: String(fd.get("qualification") ?? existing.qualification ?? ""),
+        experience: String(fd.get("experience") ?? existing.experience ?? ""),
+        deadline: String(fd.get("deadline") ?? existing.deadline ?? ""),
+        priority: String(fd.get("priority") || existing.priority || "MEDIUM"),
+        status: String(fd.get("status") || existing.status || "OPEN"),
       };
       const f = fd.get("jdImage");
       if (f instanceof File && f.size > 0) jdFile = f;
@@ -49,36 +50,31 @@ export async function PATCH(
       rawBody = await request.json();
     }
 
-    const hasJdAttachment = Boolean(jdFile || existing.jdAttachmentFileName);
-    let validated: {
-      clientId: string;
-      title: string;
-      description: string;
-      location: string;
-      openings: number;
-      status: "OPEN" | "ON_HOLD" | "CLOSED";
+    const validated = {
+      clientId: String(rawBody.clientId || existing.clientId),
+      title: String(rawBody.title || existing.title).trim(),
+      department: String(rawBody.department ?? existing.department ?? "").trim(),
+      description: String(rawBody.description ?? existing.description ?? "").trim(),
+      location: String(rawBody.location || existing.location).trim(),
+      openings: Math.max(1, Number(rawBody.openings) || existing.openings),
+      salary: String(rawBody.salary ?? existing.salary ?? "").trim(),
+      employeeBenefits: String(rawBody.employeeBenefits ?? existing.employeeBenefits ?? "").trim(),
+      qualification: String(rawBody.qualification ?? existing.qualification ?? "").trim(),
+      experience: String(rawBody.experience ?? existing.experience ?? "").trim(),
+      deadline: String(rawBody.deadline ?? existing.deadline ?? "").trim(),
+      priority: (["LOW", "MEDIUM", "HIGH", "URGENT"].includes(String(rawBody.priority))
+        ? String(rawBody.priority)
+        : existing.priority) as "LOW" | "MEDIUM" | "HIGH" | "URGENT",
+      status: (["OPEN", "ON_HOLD", "CLOSED"].includes(String(rawBody.status))
+        ? String(rawBody.status)
+        : existing.status) as "OPEN" | "ON_HOLD" | "CLOSED",
     };
 
-    if (hasJdAttachment) {
-      validated = {
-        clientId: String(rawBody.clientId || existing.clientId),
-        title: String(rawBody.title || existing.title).trim(),
-        description: String(rawBody.description ?? existing.description).trim(),
-        location: String(rawBody.location || existing.location).trim(),
-        openings: Math.max(1, Number(rawBody.openings) || existing.openings),
-        status: (["OPEN", "ON_HOLD", "CLOSED"].includes(String(rawBody.status))
-          ? String(rawBody.status)
-          : existing.status) as "OPEN" | "ON_HOLD" | "CLOSED",
-      };
-    } else {
-      const parsed = jobRequirementSchema.safeParse(rawBody);
-      if (!parsed.success) {
-        return NextResponse.json(
-          { error: parsed.error.issues[0]?.message || "Invalid job requirement payload." },
-          { status: 400 }
-        );
-      }
-      validated = parsed.data;
+    if (!validated.title || validated.title.length < 2) {
+      return NextResponse.json({ error: "Role / Designation is required." }, { status: 400 });
+    }
+    if (!validated.location || validated.location.length < 2) {
+      return NextResponse.json({ error: "Location is required." }, { status: 400 });
     }
 
     const savedJd = jdFile
@@ -97,9 +93,16 @@ export async function PATCH(
       data: {
         clientId: client.id,
         title: validated.title,
+        department: validated.department,
         description: validated.description,
         location: validated.location,
         openings: validated.openings,
+        salary: validated.salary,
+        employeeBenefits: validated.employeeBenefits,
+        qualification: validated.qualification,
+        experience: validated.experience,
+        deadline: validated.deadline,
+        priority: validated.priority,
         status: validated.status,
         ...(savedJd
           ? {

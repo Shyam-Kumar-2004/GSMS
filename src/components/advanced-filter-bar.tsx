@@ -354,7 +354,7 @@ export function AdvancedFilterBar({
             className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-xl bg-stanco-gold text-stanco-navy hover:bg-amber-400 transition-colors"
           >
             <FileSpreadsheet className="w-3.5 h-3.5" />
-            <span>Instant Report</span>
+            <span>Generate Report</span>
           </button>
         )}
       </div>

@@ -11,10 +11,7 @@ export default async function ActiveJobsPage() {
   const jobWhere: Record<string, unknown> = { organizationId: user.organizationId };
   const clientWhere: Record<string, unknown> = { organizationId: user.organizationId };
 
-  if (user.role === "MANAGER" && managerId) {
-    jobWhere.assignedManagerId = managerId;
-    clientWhere.managerId = managerId;
-  } else if (user.role === "RECRUITER") {
+  if (user.role === "RECRUITER") {
     const explicitAssignments = user.recruiterId
       ? await prisma.clientTeamMemberAssignment.findMany({
           where: {

@@ -59,11 +59,29 @@ export function parsePeriodRange(
     const t = formatIsoDate(today);
     return { startDate: t, endDate: t, activePreset: "today", selectedYear };
   }
+  if (preset === "yesterday") {
+    const y = new Date(today);
+    y.setDate(today.getDate() - 1);
+    const t = formatIsoDate(y);
+    return { startDate: t, endDate: t, activePreset: "yesterday", selectedYear };
+  }
   if (preset === "this_week" || preset === "weekly") {
     return {
       startDate: formatIsoDate(weekStart),
       endDate: formatIsoDate(weekEnd),
       activePreset: "this_week",
+      selectedYear,
+    };
+  }
+  if (preset === "last_week") {
+    const lwStart = new Date(weekStart);
+    lwStart.setDate(weekStart.getDate() - 7);
+    const lwEnd = new Date(lwStart);
+    lwEnd.setDate(lwStart.getDate() + 6);
+    return {
+      startDate: formatIsoDate(lwStart),
+      endDate: formatIsoDate(lwEnd),
+      activePreset: "last_week",
       selectedYear,
     };
   }
@@ -74,6 +92,16 @@ export function parsePeriodRange(
       startDate: formatIsoDate(mStart),
       endDate: formatIsoDate(mEnd),
       activePreset: "this_month",
+      selectedYear,
+    };
+  }
+  if (preset === "last_month") {
+    const mStart = new Date(today.getFullYear(), today.getMonth() - 1, 1);
+    const mEnd = new Date(today.getFullYear(), today.getMonth(), 0);
+    return {
+      startDate: formatIsoDate(mStart),
+      endDate: formatIsoDate(mEnd),
+      activePreset: "last_month",
       selectedYear,
     };
   }
@@ -94,6 +122,15 @@ export function parsePeriodRange(
       endDate: `${selectedYear}-12-31`,
       activePreset: "this_year",
       selectedYear,
+    };
+  }
+  if (preset === "last_year") {
+    const ly = selectedYear - 1;
+    return {
+      startDate: `${ly}-01-01`,
+      endDate: `${ly}-12-31`,
+      activePreset: "last_year",
+      selectedYear: ly,
     };
   }
   if (preset === "q1" || preset === "q2" || preset === "q3" || preset === "q4") {
@@ -196,16 +233,18 @@ export function mapToSourcingChannel(
   return "Direct / Other";
 }
 
-/** Active operational Current Status options (Selected replaced with To Be Joined) */
+/** Active operational Current Status options ordered by recruitment cycle */
 export const ACTIVE_CANDIDATE_STATUS_OPTIONS: Record<string, string> = {
   SOURCED: "Sourced",
-  TO_BE_INTERVIEWED: "To Be Interviewed",
-  INTERVIEW_SCHEDULED: "Interview Scheduled",
-  SECOND_ROUND_INTERVIEW: "2nd Round Interview",
+  SUBMITTED: "Submitted",
+  INTERVIEWED: "Interviewed",
+  SELECTED: "Selected",
+  OFFERED: "Offered",
+  JOINED: "Joined",
+  BILLED: "Billed",
   POSTPONED: "Postponed",
   NOT_INTERESTED: "Not Interested",
-  TO_BE_JOINED: "To Be Joined",
-  JOINED: "Joined",
+  ABSCONDED: "Absconded",
   REJECTED: "Rejected",
   ON_HOLD: "On Hold",
 };
@@ -213,11 +252,11 @@ export const ACTIVE_CANDIDATE_STATUS_OPTIONS: Record<string, string> = {
 /** Full label map including historical statuses so existing DB records render cleanly */
 export const CANDIDATE_STATUS_LABELS: Record<string, string> = {
   ...ACTIVE_CANDIDATE_STATUS_OPTIONS,
-  SELECTED: "To Be Joined",
+  TO_BE_INTERVIEWED: "To Be Interviewed",
+  INTERVIEW_SCHEDULED: "Interview Scheduled",
+  SECOND_ROUND_INTERVIEW: "2nd Round Interview",
+  TO_BE_JOINED: "To Be Joined",
   SHORTLISTED: "Shortlisted",
-  INTERVIEWED: "Interviewed",
-  OFFERED: "To Be Joined (Legacy)",
-  BILLED: "Billed",
 };
 
 export const VENDOR_APPROVAL_LABELS: Record<string, string> = {

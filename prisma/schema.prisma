@@ -59,9 +59,12 @@ model User {
   passwordHash   String
   fullName       String
   phone          String   @default("")
-  role           String   @default("RECRUITER") // SUPER_ADMIN | BUSINESS_HEAD | MANAGER | RECRUITER
-  isActive       Boolean  @default(true)
-  createdAt      DateTime @default(now())
+  role              String   @default("RECRUITER") // SUPER_ADMIN | BUSINESS_HEAD | MANAGER | RECRUITER
+  isActive          Boolean  @default(true)
+  mustResetPassword Boolean  @default(false)
+  twoFactorEnabled  Boolean  @default(false)
+  twoFactorSecret   String   @default("")
+  createdAt         DateTime @default(now())
   updatedAt      DateTime @updatedAt
 
   organization        Organization          @relation(fields: [organizationId], references: [id], onDelete: Cascade)
@@ -249,6 +252,8 @@ model Vendor {
   id               String    @id @default(uuid())
   organizationId   String
   name             String
+  vendorType       String    @default("STAFFING_AGENCY") // STAFFING_AGENCY | COLLEGE | NGO | FREELANCER | TRAINING_INSTITUTE | OTHER
+  typeDetailsJson  String    @default("{}")
   contactPerson    String    @default("")
   phone            String    @default("")
   email            String    @default("")

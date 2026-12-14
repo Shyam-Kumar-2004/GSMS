@@ -30,9 +30,9 @@ export interface LifecycleStageDef {
 
 export const LIFECYCLE_STAGE_LABELS: Record<LifecycleStageKey, string> = {
   SOURCED: "Sourced",
-  TO_BE_INTERVIEWED: "To Be Interviewed",
+  TO_BE_INTERVIEWED: "Submitted",
   INTERVIEWED: "Interviewed",
-  TO_BE_JOINED: "To Be Joined",
+  TO_BE_JOINED: "Selected",
   JOINED: "Joined",
   BILLED: "Billed",
 };
@@ -47,9 +47,9 @@ export const LIFECYCLE_STAGES: LifecycleStageDef[] = [
   },
   {
     key: "TO_BE_INTERVIEWED",
-    label: "To Be Interviewed",
-    shortLabel: "To Be Interviewed",
-    description: "Candidate is awaiting a scheduled client interview",
+    label: "Submitted",
+    shortLabel: "Submitted",
+    description: "Candidate profile has been submitted to the client",
     tone: "amber",
   },
   {
@@ -61,9 +61,9 @@ export const LIFECYCLE_STAGES: LifecycleStageDef[] = [
   },
   {
     key: "TO_BE_JOINED",
-    label: "To Be Joined",
-    shortLabel: "To Be Joined",
-    description: "Candidate has been selected and is expected to join (distinct from Joined)",
+    label: "Selected",
+    shortLabel: "Selected",
+    description: "Candidate has been selected by the client (distinct from Joined)",
     tone: "indigo",
   },
   {
@@ -167,6 +167,7 @@ export function candidateMatchesLifecycleStage(
         explicitRank >= STAGE_ORDER.TO_BE_INTERVIEWED ||
         hasScheduledInterview ||
         [
+          "SUBMITTED",
           "TO_BE_INTERVIEWED",
           "INTERVIEW_SCHEDULED",
           "POSTPONED",
@@ -200,6 +201,7 @@ export function candidateMatchesLifecycleStage(
         ["TO_BE_JOINED", "SELECTED", "OFFERED", "JOINED", "BILLED"].includes(s)
       );
     case "JOINED":
+      if (s === "ABSCONDED" && !c.billedAt) return false;
       return (
         explicitRank >= STAGE_ORDER.JOINED ||
         (Boolean(c.joinedDate) && ["JOINED", "BILLED"].includes(s)) ||

@@ -1,5 +1,7 @@
 "use client";
 
+import { TablePagination } from "./table-pagination";
+
 import React, { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Briefcase, Edit2, Eye, EyeOff, Plus, Trash2, UserCheck, UserCog, Users } from "lucide-react";
@@ -51,6 +53,7 @@ export function UsersManagementClient({
 }) {
   const router = useRouter();
   const [createOpen, setCreateOpen] = useState(false);
+  const [usersPage, setUsersPage] = useState(1);
   const [editUser, setEditUser] = useState<UserRow | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<UserRow | null>(null);
   const [saving, setSaving] = useState(false);
@@ -250,7 +253,7 @@ export function UsersManagementClient({
               </tr>
             </thead>
             <tbody className="divide-y divide-border">
-              {users.slice(0, 10).map((u) => (
+              {users.slice((Math.min(usersPage, Math.max(1, Math.ceil(users.length / 10))) - 1) * 10, Math.min(usersPage, Math.max(1, Math.ceil(users.length / 10))) * 10).map((u) => (
                 <tr key={u.id} className="hover:bg-[#FFCB05]/10 transition">
                   <td className="px-5 py-3 font-semibold text-foreground">{u.fullName}</td>
                   <td className="px-3 py-3 text-xs text-muted-foreground">{u.email}</td>
@@ -280,6 +283,11 @@ export function UsersManagementClient({
             </tbody>
           </table>
         </div>
+        <TablePagination
+          page={usersPage}
+          totalItems={users.length}
+          onPageChange={setUsersPage}
+        />
       </Card>
 
       {/* Reporting Assignment */}
@@ -349,6 +357,11 @@ export function UsersManagementClient({
             </tbody>
           </table>
         </div>
+        <TablePagination
+          page={usersPage}
+          totalItems={users.length}
+          onPageChange={setUsersPage}
+        />
       </Card>
 
       {/* Create User Drawer */}

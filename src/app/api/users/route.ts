@@ -63,6 +63,7 @@ export async function POST(request: Request) {
           phone: parsed.data.phone,
           role: parsed.data.role,
           isActive: true,
+          mustResetPassword: true,
         },
       });
 

@@ -1,15 +1,20 @@
 import React from "react";
 import { prisma } from "@/lib/prisma";
 import { requirePageUser } from "@/lib/auth";
+import { parsePeriodRange } from "@/lib/utils";
 import { CandidatesDirectoryClient } from "@/components/candidates-directory-client";
 
 export default async function CandidatesDirectoryPage({
   searchParams,
 }: {
-  searchParams?: Promise<{ stage?: string; q?: string }>;
+  searchParams?: Promise<{ stage?: string; q?: string; start_date?: string; end_date?: string; preset?: string }>;
 }) {
   const user = await requirePageUser(["SUPER_ADMIN", "BUSINESS_HEAD", "MANAGER", "RECRUITER"]);
   const sp = (await searchParams) || {};
+  const hasDateFilter = Boolean(sp.start_date || sp.end_date || sp.preset);
+  const periodRange = hasDateFilter
+    ? parsePeriodRange(sp.start_date, sp.end_date, sp.preset)
+    : null;
   const canReviewReassignments = user.role === "MANAGER" || user.role === "SUPER_ADMIN";
 
   // Centralized Candidate Directory: all authorized roles can search the shared org repository
@@ -127,6 +132,8 @@ export default async function CandidatesDirectoryPage({
       currentRecruiterId={user.recruiterId}
       initialStage={sp.stage || ""}
       initialQuery={sp.q || ""}
+      initialDateFrom={periodRange?.startDate || ""}
+      initialDateTo={periodRange?.endDate || ""}
       initialCandidates={rows}
       initialReassignmentRequests={reassignmentRequests.map((r) => ({
         id: r.id,

@@ -10,9 +10,6 @@ export default async function ManagerSourcingPage() {
   const managerId = await resolveEffectiveManagerId(user);
 
   const clientWhere: Record<string, unknown> = { organizationId: user.organizationId };
-  if (user.role === "MANAGER" && managerId) {
-    clientWhere.managerId = managerId;
-  }
 
   const [clients, jobs, vendors, mySourcedCandidates, teamMembers] = await Promise.all([
     prisma.client.findMany({
@@ -24,7 +21,6 @@ export default async function ManagerSourcingPage() {
       where: {
         organizationId: user.organizationId,
         NOT: { status: "CLOSED" },
-        ...(user.role === "MANAGER" && managerId ? { client: { managerId } } : {}),
       },
       select: { id: true, clientId: true, jobCode: true, title: true, location: true },
       orderBy: { createdAt: "desc" },
@@ -47,6 +43,11 @@ export default async function ManagerSourcingPage() {
         client: { select: { name: true } },
         jobRequirement: { select: { jobCode: true, title: true } },
         vendor: { select: { name: true } },
+        attachments: {
+          orderBy: { createdAt: "desc" },
+          take: 1,
+          include: { uploadedBy: { select: { fullName: true } } },
+        },
       },
       orderBy: [{ sourcingDate: "desc" }, { createdAt: "desc" }],
       take: 50,
@@ -74,7 +75,13 @@ export default async function ManagerSourcingPage() {
         candidateCode: c.candidateCode,
         fullName: c.fullName,
         mobile: c.mobile,
+        alternateMobile: c.alternateMobile || "",
         email: c.email,
+        experienceYears: c.experienceYears ?? 0,
+        gender: c.gender || "",
+        age: c.age ?? null,
+        qualification: c.qualification || "",
+        department: c.department || "",
         clientName: c.client.name,
         jobCode: c.jobRequirement.jobCode,
         jobTitle: c.jobRequirement.title,
@@ -85,6 +92,16 @@ export default async function ManagerSourcingPage() {
         status: c.status,
         sourcingDate: c.sourcingDate,
         joinedDate: c.joinedDate || "",
+        attachment: c.attachments[0]
+          ? {
+              id: c.attachments[0].id,
+              originalName: c.attachments[0].originalName,
+              mimeType: c.attachments[0].mimeType,
+              sizeBytes: c.attachments[0].sizeBytes,
+              uploadedByName: c.attachments[0].uploadedBy?.fullName || user.fullName,
+              createdAt: c.attachments[0].createdAt.toISOString(),
+            }
+          : null,
       }))}
     />
   );

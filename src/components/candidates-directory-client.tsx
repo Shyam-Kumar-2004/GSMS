@@ -1,5 +1,7 @@
 "use client";
 
+import { TablePagination } from "./table-pagination";
+
 import React, { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
@@ -106,6 +108,8 @@ export function CandidatesDirectoryClient({
   currentRecruiterId,
   initialStage = "",
   initialQuery = "",
+  initialDateFrom = "",
+  initialDateTo = "",
   initialCandidates,
   initialReassignmentRequests = [],
 }: {
@@ -114,6 +118,8 @@ export function CandidatesDirectoryClient({
   currentRecruiterId: string | null;
   initialStage?: string;
   initialQuery?: string;
+  initialDateFrom?: string;
+  initialDateTo?: string;
   initialCandidates: DirectoryCandidate[];
   initialReassignmentRequests?: ReassignmentRequestItem[];
 }) {
@@ -125,21 +131,37 @@ export function CandidatesDirectoryClient({
   const [reviewingReqId, setReviewingReqId] = useState<string | null>(null);
   const [detailRequest, setDetailRequest] = useState<ReassignmentRequestItem | null>(null);
   const [search, setSearch] = useState(initialQuery);
-  const [filterGroup, setFilterGroup] = useState<FilterGroup>(() =>
-    initialStage
-      ? {
-          logic: "AND",
-          conditions: [
-            {
-              id: "init-stage",
-              field: "lifecycleStage",
+  const [page, setPage] = useState(1);
+  const [filterGroup, setFilterGroup] = useState<FilterGroup>(() => {
+    const conditions: FilterGroup["conditions"] = [];
+    if (initialStage && initialStage !== "ALL" && initialStage !== "SOURCED") {
+      conditions.push({
+        id: "init-stage",
+        field: initialStage === "OFFERED" ? "status" : "lifecycleStage",
+        operator: "equals",
+        value: initialStage,
+      });
+    }
+    if (initialDateFrom && initialDateTo) {
+      conditions.push(
+        initialDateFrom === initialDateTo
+          ? {
+              id: "init-date-eq",
+              field: "sourcingDate",
               operator: "equals",
-              value: initialStage,
-            },
-          ],
-        }
-      : { logic: "AND", conditions: [] }
-  );
+              value: initialDateFrom,
+            }
+          : {
+              id: "init-date-range",
+              field: "sourcingDate",
+              operator: "between",
+              value: initialDateFrom,
+              valueTo: initialDateTo,
+            }
+      );
+    }
+    return { logic: "AND", conditions };
+  });
   const [visibleColumns, setVisibleColumns] = useState<string[]>([
     "candidate",
     "clientJob",
@@ -205,7 +227,7 @@ export function CandidatesDirectoryClient({
       },
       {
         key: "recruiterName",
-        label: "Recruiter / Owner",
+        label: "Talent Owner",
         type: "dropdown",
         options: availableRecruiters.map((r) => ({ value: r, label: r })),
       },
@@ -215,7 +237,7 @@ export function CandidatesDirectoryClient({
         type: "dropdown",
         options: Object.entries(SOURCE_TYPE_LABELS).map(([k, v]) => ({ value: k, label: v })),
       },
-      { key: "hasCv", label: "Has CV Attached", type: "boolean" },
+      { key: "hasCv", label: "Resume Attached", type: "boolean" },
       {
         key: "gender",
         label: "Gender",
@@ -392,7 +414,7 @@ export function CandidatesDirectoryClient({
             <div className="text-[11px] font-bold uppercase tracking-[0.16em] text-[#FFCB05]">
               CENTRALIZED TALENT REPOSITORY
             </div>
-            <h2 className="text-xl font-extrabold mt-0.5">Centralized Candidate Directory</h2>
+            <h2 className="text-xl font-extrabold mt-0.5">Talent Directory</h2>
             <p className="text-xs text-slate-300 mt-0.5">
               Shared organization-wide candidate repository with duplicate protection, lifecycle stages, and owner visibility
             </p>
@@ -540,7 +562,7 @@ export function CandidatesDirectoryClient({
                   </td>
                 </tr>
               ) : (
-                filtered.slice(0, 10).map((c) => (
+                filtered.slice((Math.min(page, Math.max(1, Math.ceil(filtered.length / 10))) - 1) * 10, Math.min(page, Math.max(1, Math.ceil(filtered.length / 10))) * 10).map((c) => (
                   <tr key={c.id} className="hover:bg-[#FFCB05]/10 transition">
                     {visibleColumns.includes("candidate") && (
                       <td className="px-4 py-3">
@@ -690,6 +712,11 @@ export function CandidatesDirectoryClient({
             </tbody>
           </table>
         </div>
+        <TablePagination
+          page={page}
+          totalItems={filtered.length}
+          onPageChange={setPage}
+        />
       </Card>
 
       <Modal

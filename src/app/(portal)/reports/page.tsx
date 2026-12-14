@@ -16,10 +16,9 @@ export default async function DailyReportsPage({
 
   const where: Record<string, unknown> = {
     organizationId: user.organizationId,
-    NOT: { status: "DRAFT" },
   };
   if (user.role === "MANAGER" && user.managerId) {
-    where.managerId = user.managerId;
+    where.recruiter = { managerId: user.managerId };
   }
 
   const reports = await prisma.dailyReport.findMany({

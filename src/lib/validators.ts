@@ -42,6 +42,8 @@ export const jobRequirementSchema = z.object({
 
 export const vendorSchema = z.object({
   name: z.string().trim().min(2, "Vendor name is required.").max(160),
+  vendorType: z.string().trim().max(60).optional().default("STAFFING_AGENCY"),
+  typeDetailsJson: z.string().max(4000).optional().default("{}"),
   contactPerson: z.string().trim().max(120).optional().default(""),
   phone: z.string().trim().max(25).optional().default(""),
   email: z.string().trim().email("Invalid vendor email.").or(z.literal("")).optional().default(""),
@@ -125,21 +127,23 @@ export const LIFECYCLE_STAGE_ENUM = z.enum([
 
 export const CANDIDATE_STATUS_ENUM = z.enum([
   "SOURCED",
-  "TO_BE_INTERVIEWED",
-  "INTERVIEW_SCHEDULED",
-  "SECOND_ROUND_INTERVIEW",
+  "SUBMITTED",
+  "INTERVIEWED",
+  "SELECTED",
+  "OFFERED",
+  "JOINED",
+  "BILLED",
   "POSTPONED",
   "NOT_INTERESTED",
-  "TO_BE_JOINED",
-  "JOINED",
+  "ABSCONDED",
   "REJECTED",
   "ON_HOLD",
   // Legacy values retained for backward compatibility with existing records
-  "SELECTED",
+  "TO_BE_INTERVIEWED",
+  "INTERVIEW_SCHEDULED",
+  "SECOND_ROUND_INTERVIEW",
+  "TO_BE_JOINED",
   "SHORTLISTED",
-  "INTERVIEWED",
-  "OFFERED",
-  "BILLED",
 ]);
 
 export const reassignmentRequestCreateSchema = z.object({

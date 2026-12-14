@@ -16,6 +16,8 @@ export interface SessionUser {
   phone: string;
   role: UserRole;
   isActive: boolean;
+  mustResetPassword: boolean;
+  twoFactorEnabled: boolean;
   managerId: string | null;
   recruiterId: string | null;
   recruiterManagerId: string | null;
@@ -36,6 +38,7 @@ interface TokenPayload {
   uid: string;
   org: string;
   exp: number;
+  purpose?: "session" | "2fa";
 }
 
 function signPayload(payload: TokenPayload): string {
@@ -80,6 +83,23 @@ export async function verifyPassword(password: string, hash: string): Promise<bo
   return bcrypt.compare(password, hash);
 }
 
+export function createTwoFactorChallengeToken(userId: string, organizationId: string): string {
+  return signPayload({
+    uid: userId,
+    org: organizationId,
+    exp: Date.now() + 5 * 60 * 1000, // 5 minutes
+    purpose: "2fa",
+  });
+}
+
+export function verifyTwoFactorChallengeToken(
+  token: string
+): { uid: string; org: string } | null {
+  const payload = verifyToken(token);
+  if (!payload || payload.purpose !== "2fa") return null;
+  return { uid: payload.uid, org: payload.org };
+}
+
 export async function createSessionCookie(userId: string, organizationId: string): Promise<void> {
   const token = signPayload({
     uid: userId,
@@ -113,7 +133,7 @@ export async function getSessionUser(): Promise<SessionUser | null> {
   if (!token) return null;
 
   const payload = verifyToken(token);
-  if (!payload) return null;
+  if (!payload || payload.purpose === "2fa") return null;
 
   const user = await prisma.user.findFirst({
     where: {
@@ -139,16 +159,24 @@ export async function getSessionUser(): Promise<SessionUser | null> {
     phone: user.phone,
     role: user.role as UserRole,
     isActive: user.isActive,
+    mustResetPassword: user.mustResetPassword,
+    twoFactorEnabled: user.twoFactorEnabled,
     managerId: user.managerProfile?.id ?? null,
     recruiterId: user.recruiterProfile?.id ?? null,
     recruiterManagerId: user.recruiterProfile?.managerId ?? null,
   };
 }
 
-export async function requirePageUser(allowedRoles?: UserRole[]): Promise<SessionUser> {
+export async function requirePageUser(
+  allowedRoles?: UserRole[],
+  options?: { allowPendingSetup?: boolean }
+): Promise<SessionUser> {
   const user = await getSessionUser();
   if (!user) {
     redirect("/login");
+  }
+  if (!options?.allowPendingSetup && user.mustResetPassword) {
+    redirect("/first-login-setup");
   }
   if (allowedRoles && !allowedRoles.includes(user.role)) {
     redirect(getDefaultRouteForRole(user.role));

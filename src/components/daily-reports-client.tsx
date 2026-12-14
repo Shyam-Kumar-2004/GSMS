@@ -1,5 +1,9 @@
 "use client";
 
+import { HeaderProfileAvatar } from "./header-profile-avatar";
+
+import { TablePagination } from "./table-pagination";
+
 import React, { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
@@ -78,12 +82,17 @@ interface ReportRow {
 const PERIOD_PRESETS = [
   { key: "all_time", label: "All Time" },
   { key: "today", label: "Today" },
+  { key: "yesterday", label: "Yesterday" },
   { key: "this_week", label: "This Week" },
+  { key: "last_week", label: "Last Week" },
   { key: "this_month", label: "This Month" },
+  { key: "last_month", label: "Last Month" },
   { key: "q1", label: "Q1 (Jan – Mar)" },
   { key: "q2", label: "Q2 (Apr – Jun)" },
   { key: "q3", label: "Q3 (Jul – Sep)" },
   { key: "q4", label: "Q4 (Oct – Dec)" },
+  { key: "this_year", label: "This Year" },
+  { key: "last_year", label: "Last Year" },
   { key: "custom", label: "Custom Date Range" },
 ];
 
@@ -95,9 +104,22 @@ function getPresetBounds(preset: string, customFrom: string, customTo: string): 
   const year = now.getFullYear();
 
   if (preset === "today") return { from: today, to: today };
+  if (preset === "yesterday") {
+    const y = new Date(now);
+    y.setDate(now.getDate() - 1);
+    const yStr = fmt(y);
+    return { from: yStr, to: yStr };
+  }
   if (preset === "this_week") {
     const start = new Date(now);
     start.setDate(now.getDate() - now.getDay());
+    const end = new Date(start);
+    end.setDate(start.getDate() + 6);
+    return { from: fmt(start), to: fmt(end) };
+  }
+  if (preset === "last_week") {
+    const start = new Date(now);
+    start.setDate(now.getDate() - now.getDay() - 7);
     const end = new Date(start);
     end.setDate(start.getDate() + 6);
     return { from: fmt(start), to: fmt(end) };
@@ -108,10 +130,17 @@ function getPresetBounds(preset: string, customFrom: string, customTo: string): 
       to: `${year}-${String(now.getMonth() + 1).padStart(2, "0")}-31`,
     };
   }
+  if (preset === "last_month") {
+    const mStart = new Date(year, now.getMonth() - 1, 1);
+    const mEnd = new Date(year, now.getMonth(), 0);
+    return { from: fmt(mStart), to: fmt(mEnd) };
+  }
   if (preset === "q1") return { from: `${year}-01-01`, to: `${year}-03-31` };
   if (preset === "q2") return { from: `${year}-04-01`, to: `${year}-06-30` };
   if (preset === "q3") return { from: `${year}-07-01`, to: `${year}-09-30` };
   if (preset === "q4") return { from: `${year}-10-01`, to: `${year}-12-31` };
+  if (preset === "this_year") return { from: `${year}-01-01`, to: `${year}-12-31` };
+  if (preset === "last_year") return { from: `${year - 1}-01-01`, to: `${year - 1}-12-31` };
   if (preset === "custom") return { from: customFrom, to: customTo };
   return { from: "", to: "" };
 }
@@ -130,11 +159,12 @@ export function DailyReportsClient({
   const router = useRouter();
   const [reports, setReports] = useState<ReportRow[]>(initialReports);
   const [statusFilter, setStatusFilter] = useState(initialStatusFilter);
+  const [page, setPage] = useState(1);
   const [search, setSearch] = useState("");
   const [filterGroup, setFilterGroup] = useState<FilterGroup>({ logic: "AND", conditions: [] });
 
   // Consolidated Period Filter Dropdown (with Q1–Q4 + Custom Date Range + Apply/Remove)
-  const [periodPreset, setPeriodPreset] = useState("all_time");
+  const [periodPreset, setPeriodPreset] = useState("today");
   const [customFrom, setCustomFrom] = useState("");
   const [customTo, setCustomTo] = useState("");
   const [periodOpen, setPeriodOpen] = useState(false);
@@ -166,27 +196,6 @@ export function DailyReportsClient({
         options: recruiters.map((r) => ({ value: r, label: r })),
       },
       { key: "reportDate", label: "Report Date", type: "date" },
-      {
-        key: "status",
-        label: "Verification Status",
-        type: "dropdown",
-        options: [
-          { value: "PENDING", label: "Pending / Submitted" },
-          { value: "UNDER_REVIEW", label: "Under Review" },
-          { value: "APPROVED", label: "Approved" },
-          { value: "RETURNED", label: "Returned" },
-          { value: "REJECTED", label: "Rejected" },
-        ],
-      },
-      {
-        key: "cutoffStatus",
-        label: "Cut-off Status",
-        type: "dropdown",
-        options: [
-          { value: "ON_TIME", label: "On Time" },
-          { value: "LATE", label: "Late" },
-        ],
-      },
       { key: "totalSourced", label: "Total Sourced", type: "number" },
       { key: "joined", label: "Joined", type: "number" },
     ];
@@ -354,14 +363,17 @@ export function DailyReportsClient({
     <div className="space-y-5">
       <Card className="overflow-visible">
         <div className="bg-[#102840] rounded-2xl px-6 py-5 text-white flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div>
-            <div className="text-[11px] font-bold uppercase tracking-[0.16em] text-[#FFCB05]">
-              STANCO SOLUTIONS &middot; DAILY REPORT
+          <div className="flex items-center gap-3">
+            <HeaderProfileAvatar />
+            <div>
+              <div className="text-[11px] font-bold uppercase tracking-[0.16em] text-[#FFCB05]">
+                STANCO SOLUTIONS &middot; DAILY ACTIVITY REPORTS
+              </div>
+              <h1 className="text-xl font-extrabold mt-0.5">Daily Reports</h1>
+              <p className="text-xs text-slate-300 mt-0.5">
+                Live candidate activity, attached resumes &amp; bulk spreadsheets per day
+              </p>
             </div>
-            <h1 className="text-xl font-extrabold mt-0.5">Daily Report</h1>
-            <p className="text-xs text-slate-300 mt-0.5">
-              Unified daily report table with inline verification, cut-off compliance, CV &amp; Bulk Excel inspection
-            </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -451,7 +463,7 @@ export function DailyReportsClient({
                       }}
                       className="px-3 py-1.5 text-xs font-semibold rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
                     >
-                      Remove Filter
+                      Clear Filter
                     </button>
                     <button
                       type="button"
@@ -472,80 +484,52 @@ export function DailyReportsClient({
               )}
             </div>
 
-            {/* Clickable Awaiting Verification button -> redirects/filters to pending verification */}
-            {canVerify && (
-              <button
-                type="button"
-                onClick={jumpToPendingVerification}
-                className="px-3.5 py-1.5 rounded-full bg-[#FFCB05] text-[#102840] text-xs font-extrabold hover:opacity-95 transition cursor-pointer"
-                title="Click to jump directly to pending reports awaiting verification"
-              >
-                {summary.pending} Awaiting Verification &rarr;
-              </button>
-            )}
           </div>
         </div>
       </Card>
 
-      {/* Dynamic Single-Line STANCO Outline-Border KPI Cards */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
+      {/* Dynamic Single-Line STANCO Operational KPI Cards */}
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
         {[
           {
-            label: "Daily Joining",
-            value: summary.dailyJoining,
-            border: "border-2 border-[#102840] dark:border-[#FFCB05]/70",
+            label: "Total Reports",
+            value: periodFilteredReports.length,
             tone: "text-[#102840] dark:text-white",
-            icon: UserCheck,
-            onClick: () => setStatusFilter(""),
-          },
-          {
-            label: "Interviews",
-            value: summary.interviews,
-            border: "border-2 border-[#FFCB05]",
-            tone: "text-[#102840] dark:text-[#FFCB05]",
-            icon: CalendarCheck,
-            onClick: () => setStatusFilter(""),
+            icon: FileText,
           },
           {
             label: "Total Sourced",
             value: summary.totalCvs,
-            border: "border-2 border-[#102840] dark:border-[#FFCB05]/70",
-            tone: "text-[#102840] dark:text-white",
+            tone: "text-[#102840] dark:text-[#FFCB05]",
             icon: FileText,
-            onClick: () => setStatusFilter(""),
           },
           {
-            label: "Pending / Review",
-            value: summary.pending,
-            border: "border-2 border-[#FFCB05]",
-            tone: "text-[#102840] dark:text-[#FFCB05]",
-            icon: Clock,
-            onClick: jumpToPendingVerification,
-          },
-          {
-            label: "Approved",
-            value: summary.approved,
-            border: "border-2 border-[#102840] dark:border-[#FFCB05]/70",
+            label: "Interviews",
+            value: summary.interviews,
             tone: "text-[#102840] dark:text-white",
-            icon: CheckCircle2,
-            onClick: () => setStatusFilter("APPROVED"),
+            icon: CalendarCheck,
           },
           {
-            label: "Returned / Rejected",
-            value: summary.returned,
-            border: "border-2 border-[#FFCB05]",
+            label: "Daily Deployments",
+            value: summary.dailyJoining,
+            tone: "text-emerald-600 dark:text-emerald-400",
+            icon: UserCheck,
+          },
+          {
+            label: "CVs Attached",
+            value: periodFilteredReports.reduce(
+              (acc, r) => acc + r.candidates.filter((c) => Boolean(c.attachment)).length,
+              0
+            ),
             tone: "text-[#102840] dark:text-[#FFCB05]",
-            icon: RotateCcw,
-            onClick: () => setStatusFilter("RETURNED"),
+            icon: FileSpreadsheet,
           },
         ].map((k) => {
           const Icon = k.icon;
           return (
-            <button
+            <div
               key={k.label}
-              type="button"
-              onClick={k.onClick}
-              className="text-left rounded-xl stanco-light-card bg-white dark:bg-slate-900 px-3 py-2.5 shadow-card hover:shadow-md transition cursor-pointer"
+              className="text-left rounded-xl stanco-light-card bg-white dark:bg-slate-900 px-3 py-2.5 shadow-card"
             >
               <div className="flex items-center justify-between gap-1">
                 <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 leading-tight">
@@ -554,40 +538,18 @@ export function DailyReportsClient({
                 <Icon className={`w-3.5 h-3.5 shrink-0 ${k.tone}`} />
               </div>
               <div className={`text-xl font-extrabold mt-0.5 tabular-nums ${k.tone}`}>{k.value}</div>
-            </button>
+            </div>
           );
         })}
       </div>
 
-      {/* Unified Daily Report Table */}
+      {/* Unified Daily Activity Report Table */}
       <div id="daily-report-table">
         <Card className="p-4 space-y-4">
-          <div className="flex flex-wrap items-center gap-2">
-            {[
-              { key: "", label: `All (${periodFilteredReports.length})` },
-              { key: "PENDING", label: `Pending (${summary.pending})` },
-              { key: "APPROVED", label: `Approved (${summary.approved})` },
-              { key: "RETURNED", label: `Returned (${summary.returned})` },
-            ].map((s) => (
-              <button
-                key={s.key || "ALL"}
-                type="button"
-                onClick={() => setStatusFilter(s.key)}
-                className={`px-3 py-1.5 rounded-xl text-xs font-semibold border transition-colors ${
-                  statusFilter === s.key
-                    ? "bg-[#102840] text-white border-[#102840]"
-                    : "bg-background text-foreground border-border hover:border-[#FFCB05]"
-                }`}
-              >
-                {s.label}
-              </button>
-            ))}
-          </div>
-
           <AdvancedFilterBar
             search={search}
             onSearchChange={setSearch}
-            searchPlaceholder="Search by recruiter, date, status, remarks..."
+            searchPlaceholder="Search by recruiter, date, remarks..."
             fields={filterFields}
             filterGroup={filterGroup}
             onFilterGroupChange={setFilterGroup}
@@ -610,19 +572,22 @@ export function DailyReportsClient({
                     <th className="px-3 py-2.5 text-left font-bold">Date</th>
                     <th className="px-3 py-2.5 text-left font-bold">Recruiter</th>
                     <th className="px-3 py-2.5 text-right font-bold">Sourced</th>
-                    <th className="px-3 py-2.5 text-right font-bold">Interviews</th>
+                    <th className="px-3 py-2.5 text-right font-bold">Submitted</th>
+                    <th className="px-3 py-2.5 text-right font-bold">Interviewed</th>
                     <th className="px-3 py-2.5 text-right font-bold">Selected</th>
+                    <th className="px-3 py-2.5 text-right font-bold">Offered</th>
                     <th className="px-3 py-2.5 text-right font-bold">Joined</th>
-                    <th className="px-3 py-2.5 text-left font-bold">Cut-off</th>
-                    <th className="px-3 py-2.5 text-left font-bold">Status</th>
-                    <th className="px-3 py-2.5 text-left font-bold">Actions &amp; Inspection</th>
+                    <th className="px-3 py-2.5 text-right font-bold">Billed</th>
+                    <th className="px-3 py-2.5 text-right font-bold">Day Records</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border">
-                  {filteredReports.slice(0, 10).map((rep) => {
+                  {filteredReports.slice((Math.min(page, Math.max(1, Math.ceil(filteredReports.length / 10))) - 1) * 10, Math.min(page, Math.max(1, Math.ceil(filteredReports.length / 10))) * 10).map((rep) => {
                     const isOpen = expandedId === rep.id;
                     const cvCount = rep.candidates.filter((c) => c.attachment).length;
-                    const canAct = canVerify && !rep.isLocked;
+                    const submittedCnt = rep.candidates.filter((c) => c.status === "SUBMITTED").length;
+                    const offeredCnt = rep.candidates.filter((c) => c.status === "OFFERED").length;
+                    const billedCnt = rep.candidates.filter((c) => c.status === "BILLED").length;
                     return (
                       <React.Fragment key={rep.id}>
                         <tr className="hover:bg-muted/40">
@@ -638,142 +603,113 @@ export function DailyReportsClient({
                             )}
                           </td>
                           <td className="px-3 py-2.5 text-right font-bold">{rep.totalSourced}</td>
+                          <td className="px-3 py-2.5 text-right text-sky-600 font-semibold">
+                            {submittedCnt}
+                          </td>
                           <td className="px-3 py-2.5 text-right">{rep.interviewsScheduled}</td>
                           <td className="px-3 py-2.5 text-right text-indigo-600 font-semibold">
                             {rep.selected}
                           </td>
+                          <td className="px-3 py-2.5 text-right text-violet-600 font-semibold">
+                            {offeredCnt}
+                          </td>
                           <td className="px-3 py-2.5 text-right text-emerald-600 font-bold">
                             {rep.joined}
                           </td>
-                          <td className="px-3 py-2.5 whitespace-nowrap">
-                            <span
-                              className={`px-2 py-0.5 rounded-full text-[10.5px] font-bold ${
-                                rep.cutoffStatus === "LATE"
-                                  ? "bg-rose-100 text-rose-700"
-                                  : "bg-emerald-100 text-emerald-700"
-                              }`}
+                          <td className="px-3 py-2.5 text-right text-amber-600 font-bold">
+                            {billedCnt}
+                          </td>
+                          <td className="px-3 py-2.5 text-right">
+                            <button
+                              type="button"
+                              onClick={() => setExpandedId(isOpen ? null : rep.id)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-muted hover:bg-[#FFCB05]/20 font-semibold cursor-pointer"
                             >
-                              {rep.cutoffStatus === "LATE" ? "Late" : "On Time"}
-                            </span>
-                          </td>
-                          <td className="px-3 py-2.5 whitespace-nowrap">
-                            <StatusBadge status={rep.status} />
-                            {rep.reviewedByName && (
-                              <div className="text-[10px] text-muted-foreground mt-0.5">
-                                By {rep.reviewedByName}
-                              </div>
-                            )}
-                          </td>
-                          <td className="px-3 py-2.5">
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <button
-                                type="button"
-                                onClick={() => setExpandedId(isOpen ? null : rep.id)}
-                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-muted hover:bg-[#FFCB05]/20 font-semibold"
-                              >
-                                <FileText className="w-3 h-3" />
-                                Inspect ({rep.candidates.length} / {cvCount} CVs)
-                                {isOpen ? (
-                                  <ChevronUp className="w-3 h-3" />
-                                ) : (
-                                  <ChevronDown className="w-3 h-3" />
-                                )}
-                              </button>
-                              {canAct && (
-                                <>
-                                  <Input
-                                    value={remarksMap[rep.id] || ""}
-                                    onChange={(e) =>
-                                      setRemarksMap((prev) => ({
-                                        ...prev,
-                                        [rep.id]: e.target.value,
-                                      }))
-                                    }
-                                    placeholder="Remarks..."
-                                    className="w-36 h-7 text-[11px]"
-                                  />
-                                  <Button
-                                    variant="success"
-                                    size="sm"
-                                    loading={processingId === rep.id}
-                                    onClick={() => handleVerify(rep.id, "approve")}
-                                  >
-                                    <Lock className="w-3 h-3" />
-                                    Approve
-                                  </Button>
-                                  <Button
-                                    variant="destructive"
-                                    size="sm"
-                                    loading={processingId === rep.id}
-                                    onClick={() => handleVerify(rep.id, "return")}
-                                  >
-                                    Return
-                                  </Button>
-                                </>
+                              <FileText className="w-3 h-3" />
+                              Preview ({rep.candidates.length} records · {cvCount} CVs)
+                              {isOpen ? (
+                                <ChevronUp className="w-3 h-3" />
+                              ) : (
+                                <ChevronDown className="w-3 h-3" />
                               )}
-                            </div>
+                            </button>
                           </td>
                         </tr>
 
                         {isOpen && (
                           <tr>
-                            <td colSpan={9} className="bg-muted/30 p-4 space-y-3">
-                              {rep.lateRemarks && (
-                                <div className="text-xs text-rose-700 bg-rose-50 dark:bg-rose-950/30 px-3 py-2 rounded-lg">
-                                  <strong>Late Submission Remark:</strong> {rep.lateRemarks}
-                                </div>
-                              )}
-                              {rep.managerRemarks && (
-                                <div className="text-xs text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 px-3 py-2 rounded-lg">
-                                  <strong>Manager Remarks:</strong> {rep.managerRemarks}
-                                </div>
-                              )}
-
+                            <td colSpan={10} className="bg-muted/30 p-4 space-y-3">
                               <div className="rounded-xl border border-border overflow-hidden bg-card">
-                                <div className="px-4 py-2 border-b border-border text-xs font-bold">
-                                  Sourced Candidates &amp; Attached CVs ({rep.candidates.length})
+                                <div className="px-4 py-2 border-b border-border text-xs font-bold flex items-center justify-between">
+                                  <span>Full Day Candidate Records ({rep.candidates.length})</span>
+                                  <span className="text-[11px] font-normal text-muted-foreground">
+                                    {cvCount} CV(s) · {(rep.bulkFiles || []).length} Excel file(s)
+                                  </span>
                                 </div>
                                 {rep.candidates.length === 0 ? (
                                   <div className="p-3 text-xs text-muted-foreground">
                                     No candidate records linked to this date.
                                   </div>
                                 ) : (
-                                  <div className="divide-y divide-border">
-                                    {rep.candidates.map((cand) => (
-                                      <div
-                                        key={cand.id}
-                                        className="px-4 py-2 flex flex-wrap items-center justify-between gap-2 text-xs"
-                                      >
-                                        <div>
-                                          <span className="font-bold">{cand.fullName}</span>{" "}
-                                          <span className="text-muted-foreground">
-                                            ({cand.candidateCode}) · {cand.clientName} ·{" "}
-                                            {SOURCE_TYPE_LABELS[cand.sourceType] || cand.sourceType}
-                                          </span>
-                                        </div>
-                                        <div className="flex items-center gap-2">
-                                          <StatusBadge status={cand.status} />
-                                          {cand.attachment ? (
-                                            <Button
-                                              variant="gold"
-                                              size="sm"
-                                              onClick={() =>
-                                                setPreviewCv({
-                                                  ...cand.attachment!,
-                                                  candidateName: cand.fullName,
-                                                  candidateCode: cand.candidateCode,
-                                                })
-                                              }
-                                            >
-                                              <Eye className="w-3.5 h-3.5" />
-                                              Preview CV
-                                            </Button>
-                                          ) : (
-                                            <span className="text-muted-foreground">No CV</span>
-                                          )}
-                                        </div>
-                                      </div>
-                                    ))}
+                                  <div className="overflow-x-auto">
+                                    <table className="w-full text-xs">
+                                      <thead className="bg-slate-100 dark:bg-slate-800 text-[10.5px] uppercase">
+                                        <tr>
+                                          <th className="px-3 py-2 text-left">Code</th>
+                                          <th className="px-3 py-2 text-left">Candidate</th>
+                                          <th className="px-3 py-2 text-left">Client</th>
+                                          <th className="px-3 py-2 text-left">Source</th>
+                                          <th className="px-3 py-2 text-left">Status</th>
+                                          <th className="px-3 py-2 text-right">CV</th>
+                                        </tr>
+                                      </thead>
+                                      <tbody className="divide-y divide-border">
+                                        {rep.candidates.map((cand) => (
+                                          <tr key={cand.id} className="hover:bg-muted/40">
+                                            <td className="px-3 py-2 font-mono text-[11px] text-muted-foreground">
+                                              {cand.candidateCode}
+                                            </td>
+                                            <td className="px-3 py-2 font-bold">{cand.fullName}</td>
+                                            <td className="px-3 py-2">{cand.clientName}</td>
+                                            <td className="px-3 py-2">
+                                              {SOURCE_TYPE_LABELS[cand.sourceType] || cand.sourceType}
+                                            </td>
+                                            <td className="px-3 py-2">
+                                              <StatusBadge status={cand.status} />
+                                            </td>
+                                            <td className="px-3 py-2 text-right">
+                                              {cand.attachment ? (
+                                                <div className="inline-flex items-center gap-1.5">
+                                                  <Button
+                                                    variant="gold"
+                                                    size="sm"
+                                                    onClick={() =>
+                                                      setPreviewCv({
+                                                        ...cand.attachment!,
+                                                        candidateName: cand.fullName,
+                                                        candidateCode: cand.candidateCode,
+                                                      })
+                                                    }
+                                                  >
+                                                    <Eye className="w-3.5 h-3.5" />
+                                                    Preview
+                                                  </Button>
+                                                  <a
+                                                    href={`/api/attachments/${cand.attachment.id}?download=1`}
+                                                    download={cand.attachment.originalName}
+                                                    className="inline-flex items-center gap-1 h-7 px-2 rounded-lg border border-border bg-card hover:border-[#FFCB05] font-semibold"
+                                                  >
+                                                    <Download className="w-3 h-3" />
+                                                  </a>
+                                                </div>
+                                              ) : (
+                                                <span className="text-muted-foreground">—</span>
+                                              )}
+                                            </td>
+                                          </tr>
+                                        ))}
+                                      </tbody>
+                                    </table>
                                   </div>
                                 )}
                               </div>
@@ -830,6 +766,11 @@ export function DailyReportsClient({
                   })}
                 </tbody>
               </table>
+              <TablePagination
+                page={page}
+                totalItems={filteredReports.length}
+                onPageChange={setPage}
+              />
             </div>
           )}
         </Card>

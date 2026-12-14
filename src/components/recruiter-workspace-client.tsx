@@ -1,5 +1,12 @@
 "use client";
 
+import { HeaderProfileAvatar } from "./header-profile-avatar";
+
+import { TablePagination } from "./table-pagination";
+import { TargetSummaryCard } from "./target-summary-card";
+import { ReportBuilderModal } from "./report-builder-modal";
+import { StatDrilldownModal, type StatDrilldownData } from "./stat-drilldown-modal";
+
 import React, { useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
@@ -7,7 +14,10 @@ import {
   ArrowRightLeft,
   Award,
   BellRing,
+  Briefcase,
+  Building2,
   CalendarCheck,
+  CalendarDays,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -23,6 +33,7 @@ import {
   Lock,
   Paperclip,
   Plus,
+  Receipt,
   Search,
   Send,
   Target,
@@ -44,8 +55,8 @@ import {
   SOCIAL_MEDIA_SUB_OPTIONS,
   SOURCE_TYPE_LABELS,
 } from "@/lib/utils";
-import type { LifecycleStageMetric } from "@/lib/lifecycle";
-import { LIFECYCLE_STAGES } from "@/lib/lifecycle";
+import type { LifecycleStageKey, LifecycleStageMetric } from "@/lib/lifecycle";
+import { candidateMatchesLifecycleStage, LIFECYCLE_STAGES } from "@/lib/lifecycle";
 import { evaluateVendorInvoiceability } from "@/lib/invoiceable";
 import { RecruitmentLifecycle } from "./recruitment-lifecycle";
 import { BulkSourcedUploadDrawer } from "./bulk-sourced-upload-modal";
@@ -95,6 +106,9 @@ interface RecruiterCandidateRow {
   finalStatus: string;
   sourcingDate: string;
   joinedDate: string;
+  billedAt?: string | null;
+  invoiceRef?: string;
+  interviews?: Array<{ status: string; result?: string | null }>;
   remarks: string;
   interviewDate: string;
   interviewMode: string;
@@ -128,6 +142,9 @@ interface ReferralItem {
 const PAGE_SIZE = 20;
 
 export function RecruiterWorkspaceClient({
+  mode = "full",
+  initialStage = "ALL",
+  initialHasPeriodFilter = false,
   today,
   managerName,
   dailyTarget,
@@ -138,12 +155,16 @@ export function RecruiterWorkspaceClient({
   referrals,
   todayStats,
   clients,
+  clientFulfilment = [],
   otherClients = [],
   jobs,
   vendors,
   initialCandidates,
   myReports,
 }: {
+  mode?: "overview" | "pipeline" | "full";
+  initialStage?: string;
+  initialHasPeriodFilter?: boolean;
   today: string;
   managerName: string;
   dailyTarget: number;
@@ -176,14 +197,31 @@ export function RecruiterWorkspaceClient({
   referrals: ReferralItem[];
   todayStats: {
     sourcedToday: number;
+    submittedTotal?: number;
+    abscondedTotal?: number;
+    assignedClientsCount?: number;
+    openReqsCount?: number;
+    assignedOpenings?: number;
+    scheduledInterviewsCount?: number;
+    pendingBillingCount?: number;
     cvsAttachedTotal: number;
     interviewsTotal: number;
     selectedTotal: number;
+    offeredTotal?: number;
     joinedTotal: number;
   };
   clients: Array<{ id: string; name: string; location: string; designation: string }>;
+  clientFulfilment?: Array<{
+    id: string;
+    name: string;
+    openReqsCount: number;
+    openings: number;
+    joined: number;
+    fillRatePct: number;
+    balance: number;
+  }>;
   otherClients?: Array<{ id: string; name: string; location: string; designation: string }>;
-  jobs: Array<{ id: string; clientId: string; jobCode: string; title: string; location: string }>;
+  jobs: Array<{ id: string; clientId: string; jobCode: string; title: string; location: string; openings?: number }>;
   vendors: Array<{ id: string; name: string; invoiceableDays: number | null }>;
   initialCandidates: RecruiterCandidateRow[];
   myReports: Array<{
@@ -229,6 +267,9 @@ export function RecruiterWorkspaceClient({
   }, [incentiveStatus?.unlocked]);
   const [entryHovered, setEntryHovered] = useState(false);
   const [entryFocused, setEntryFocused] = useState(false);
+  const [reportModalOpen, setReportModalOpen] = useState(false);
+  const [clientPage, setClientPage] = useState(1);
+  const [drilldown, setDrilldown] = useState<StatDrilldownData | null>(null);
   const entryCloseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [showTableFilters, setShowTableFilters] = useState(false);
   const todayReportRow = useMemo(
@@ -269,16 +310,42 @@ export function RecruiterWorkspaceClient({
   const [submittingReassign, setSubmittingReassign] = useState(false);
 
   // Table search, filter & sort (capped to latest 10 records)
+  const resolvedInitialStatus =
+    initialStage && initialStage !== "ALL" && initialStage !== "SOURCED"
+      ? initialStage === "TO_BE_INTERVIEWED"
+        ? "SUBMITTED"
+        : initialStage === "TO_BE_JOINED"
+          ? "SELECTED"
+          : initialStage
+      : "";
+  const isLifecycleStage =
+    initialStage &&
+    ["SOURCED", "TO_BE_INTERVIEWED", "INTERVIEWED", "TO_BE_JOINED", "JOINED", "BILLED"].includes(
+      initialStage
+    );
+  const [tableLifecycleStage, setTableLifecycleStage] = useState<LifecycleStageKey | "">(
+    isLifecycleStage ? (initialStage as LifecycleStageKey) : ""
+  );
   const [tableSearch, setTableSearch] = useState("");
   const [tableClientFilter, setTableClientFilter] = useState("");
-  const [tableStatusFilter, setTableStatusFilter] = useState("");
-  const [tableDateFrom, setTableDateFrom] = useState("");
-  const [tableDateTo, setTableDateTo] = useState("");
+  const [tableStatusFilter, setTableStatusFilter] = useState(
+    !isLifecycleStage ? resolvedInitialStatus : ""
+  );
+  const [tableDateFrom, setTableDateFrom] = useState(
+    initialHasPeriodFilter ? weeklyTargetInfo?.filterStart || "" : ""
+  );
+  const [tableDateTo, setTableDateTo] = useState(
+    initialHasPeriodFilter ? weeklyTargetInfo?.filterEnd || "" : ""
+  );
   const [tableSort, setTableSort] = useState("date_desc");
   const [draftTableClient, setDraftTableClient] = useState("");
-  const [draftTableStatus, setDraftTableStatus] = useState("");
-  const [draftTableDateFrom, setDraftTableDateFrom] = useState("");
-  const [draftTableDateTo, setDraftTableDateTo] = useState("");
+  const [draftTableStatus, setDraftTableStatus] = useState(resolvedInitialStatus);
+  const [draftTableDateFrom, setDraftTableDateFrom] = useState(
+    initialHasPeriodFilter ? weeklyTargetInfo?.filterStart || "" : ""
+  );
+  const [draftTableDateTo, setDraftTableDateTo] = useState(
+    initialHasPeriodFilter ? weeklyTargetInfo?.filterEnd || "" : ""
+  );
   const [draftTableSort, setDraftTableSort] = useState("date_desc");
 
   // Bulk status update selection state
@@ -349,6 +416,11 @@ export function RecruiterWorkspaceClient({
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [cvFile, setCvFile] = useState<File | null>(null);
+  const [cvParseScore, setCvParseScore] = useState<{
+    score: number;
+    grade: "High" | "Medium" | "Low";
+    issues: string[];
+  } | null>(null);
   const [parsingCv, setParsingCv] = useState(false);
 
   const [form, setForm] = useState({
@@ -364,6 +436,7 @@ export function RecruiterWorkspaceClient({
     clientId: clients[0]?.id || "",
     otherClientId: "",
     jobRequirementId: "",
+    otherJobRequirementId: "",
     workLocation: clients[0]?.location || "",
     experienceYears: "0",
     sourceType: "FIELD_SOURCING",
@@ -448,8 +521,13 @@ export function RecruiterWorkspaceClient({
   const allClients = useMemo(() => [...clients, ...otherClients], [clients, otherClients]);
 
   const filteredJobs = useMemo(
-    () => jobs.filter((j) => j.clientId === effectiveClientId),
-    [jobs, effectiveClientId]
+    () => jobs.filter((j) => j.clientId === form.clientId),
+    [jobs, form.clientId]
+  );
+
+  const otherFilteredJobs = useMemo(
+    () => jobs.filter((j) => j.clientId === form.otherClientId),
+    [jobs, form.otherClientId]
   );
 
   const editFilteredJobs = useMemo(
@@ -459,12 +537,34 @@ export function RecruiterWorkspaceClient({
 
   const todayReport = myReports.find((r) => r.reportDate === today);
 
+  const [reportsPage, setReportsPage] = useState(1);
+  const filteredReports = useMemo(() => {
+    const start = weeklyTargetInfo?.filterStart || "";
+    const end = weeklyTargetInfo?.filterEnd || "";
+    if (!start && !end) return myReports;
+    return myReports.filter(
+      (r) => (!start || r.reportDate >= start) && (!end || r.reportDate <= end)
+    );
+  }, [myReports, weeklyTargetInfo?.filterStart, weeklyTargetInfo?.filterEnd]);
+  const safeReportsPage = Math.min(
+    reportsPage,
+    Math.max(1, Math.ceil(filteredReports.length / 10))
+  );
+  const latestReports = filteredReports.slice(
+    (safeReportsPage - 1) * 10,
+    safeReportsPage * 10
+  );
+
   // Filtered, sorted & paginated candidates for My Sourced Candidates table
   const filteredCandidates = useMemo(() => {
     const q = tableSearch.trim().toLowerCase();
     const list = candidates.filter((c) => {
       if (tableClientFilter && c.clientId !== tableClientFilter) return false;
-      if (tableStatusFilter && c.status !== tableStatusFilter) return false;
+      if (tableLifecycleStage && !tableStatusFilter) {
+        if (!candidateMatchesLifecycleStage(c, tableLifecycleStage)) return false;
+      } else if (tableStatusFilter && c.status !== tableStatusFilter) {
+        return false;
+      }
       if (tableDateFrom && c.sourcingDate < tableDateFrom) return false;
       if (tableDateTo && c.sourcingDate > tableDateTo) return false;
       if (!q) return true;
@@ -487,12 +587,52 @@ export function RecruiterWorkspaceClient({
     });
   }, [candidates, tableSearch, tableClientFilter, tableStatusFilter, tableDateFrom, tableDateTo, tableSort]);
 
-  // Show only the latest 10 records in My Sourced Candidates
-  const latestCandidates = filteredCandidates.slice(0, 10);
+  // Show 10 records per page in My Sourced Candidates with pagination
+  const [candidatesPage, setCandidatesPage] = useState(1);
+  const safeCandidatesPage = Math.min(
+    candidatesPage,
+    Math.max(1, Math.ceil(filteredCandidates.length / 10))
+  );
+  const latestCandidates = filteredCandidates.slice(
+    (safeCandidatesPage - 1) * 10,
+    safeCandidatesPage * 10
+  );
+
+  function handleRemoveCv() {
+    setCvFile(null);
+    setCvParseScore(null);
+    if (fileInputRef.current) fileInputRef.current.value = "";
+    setForm((prev) => ({
+      ...prev,
+      fullName: "",
+      mobile: "",
+      alternateMobile: "",
+      email: "",
+      gender: "",
+      age: "",
+      address: "",
+      qualification: "",
+      department: "",
+      experienceYears: "0",
+      referringEmployeeCode: "",
+      referringEmployeeName: "",
+      joinedDate: "",
+      finalStatus: "",
+      remarks: "",
+    }));
+    setDupCheck(null);
+    try {
+      window.localStorage.removeItem(ENTRY_DRAFT_KEY);
+    } catch {
+      // ignore
+    }
+    toast.info("CV removed and form fields cleared.");
+  }
 
   async function handleSelectNewCv(file: File | null) {
     if (!file) {
       setCvFile(null);
+      setCvParseScore(null);
       return;
     }
     if (file.size > 5 * 1024 * 1024) {
@@ -500,6 +640,7 @@ export function RecruiterWorkspaceClient({
       return;
     }
     setCvFile(file);
+    setCvParseScore(null);
 
     // Deterministic PDF / DOCX / TXT CV parser autofill
     const lower = file.name.toLowerCase();
@@ -517,8 +658,11 @@ export function RecruiterWorkspaceClient({
         toast.warning(data.error || "CV attached, but auto-fill could not read the file.");
         return;
       }
+      if (data.parseScore) {
+        setCvParseScore(data.parseScore);
+      }
       if (data.warning) {
-        toast.info(data.warning);
+        toast.warning(data.warning);
         return;
       }
       const p = data.parsed;
@@ -571,7 +715,16 @@ export function RecruiterWorkspaceClient({
       }
 
       if (filledLabels.length > 0) {
-        toast.success(`Auto-filled from CV: ${filledLabels.join(", ")}.`);
+        const sc = data.parseScore as { score: number; grade: string; issues: string[] } | undefined;
+        if (sc && sc.score < 80) {
+          toast.warning(
+            `Parsed CV (${sc.score}% ${sc.grade}) — review ${sc.issues.slice(0, 2).join(", ")}.`
+          );
+        } else {
+          toast.success(
+            `Auto-filled from CV${sc ? ` (${sc.score}% ${sc.grade})` : ""}: ${filledLabels.join(", ")}.`
+          );
+        }
       } else {
         toast.info("CV attached. All extracted fields were already populated.");
       }
@@ -695,7 +848,8 @@ export function RecruiterWorkspaceClient({
       if (form.qualification.trim()) fd.append("qualification", form.qualification.trim());
       if (form.department.trim()) fd.append("department", form.department.trim());
       fd.append("clientId", effectiveClientId);
-      if (form.jobRequirementId) fd.append("jobRequirementId", form.jobRequirementId);
+      const effectiveJobId = form.otherClientId ? form.otherJobRequirementId : form.jobRequirementId;
+      if (effectiveJobId) fd.append("jobRequirementId", effectiveJobId);
       fd.append("workLocation", form.workLocation.trim());
       fd.append("experienceYears", form.experienceYears || "0");
       fd.append("sourceType", form.sourceType);
@@ -1152,7 +1306,7 @@ export function RecruiterWorkspaceClient({
   return (
     <div className="space-y-4">
       {/* Incentive Unlocked Banner — Hide & View Toggle */}
-      {incentiveStatus?.unlocked && showIncentiveBanner && (
+      {mode !== "pipeline" && incentiveStatus?.unlocked && showIncentiveBanner && (
         <Card className="overflow-hidden border-[#FFCB05] bg-gradient-to-r from-[#102840] to-[#173a5e] text-white p-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="flex items-start gap-3">
@@ -1197,297 +1351,485 @@ export function RecruiterWorkspaceClient({
         </Card>
       )}
 
-      {/* Recruitment Overview — Filter, Incentive View Toggle, Primary Cards & Integrated Weekly Target */}
-      <Card className="p-5 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h2 className="text-base font-extrabold text-stanco-navy dark:text-white">
-              Recruitment Overview
-            </h2>
-            <p className="text-xs text-muted-foreground">
-              Click any stage card to inspect your sourced candidates for that stage
-            </p>
-          </div>
+      {/* Top Header + Filter + KPI Cards + Target Card (Overview) */}
+      {mode !== "pipeline" && (
+        <>
+          <Card className="overflow-visible">
+            <div className="bg-[#102840] rounded-2xl px-5 py-3.5 text-white flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <HeaderProfileAvatar />
+                <div>
+                  <div className="text-[11px] font-bold uppercase tracking-[0.16em] text-[#FFCB05]">
+                    RECRUITER WORKSPACE &middot; {managerName}
+                  </div>
+                  <h1 className="text-lg sm:text-xl font-extrabold mt-0.5">Dashboard</h1>
+                </div>
+              </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            {/* View Incentive Pill when hidden */}
-            {incentiveStatus?.unlocked && !showIncentiveBanner && (
-              <button
-                type="button"
-                onClick={() => setShowIncentiveBanner(true)}
-                className="inline-flex items-center gap-1.5 h-9 px-3 rounded-xl bg-[#FFCB05]/20 border border-[#FFCB05] text-[#102840] dark:text-[#FFCB05] text-xs font-bold hover:bg-[#FFCB05]/30 transition cursor-pointer"
-              >
-                <Eye className="w-3.5 h-3.5" />
-                View Incentive (₹{incentiveStatus.earnedAmount.toLocaleString("en-IN")})
-              </button>
-            )}
-
-            {/* Active Period Chip (hidden on default Today view) */}
-            {(() => {
-              const p = weeklyTargetInfo?.activePreset || "today";
-              if (p === "today") return null;
-              const labelMap: Record<string, string> = {
-                this_week: "This Week",
-                today: "Today",
-                this_month: "This Month",
-                q1: "Q1 (Jan–Mar)",
-                q2: "Q2 (Apr–Jun)",
-                q3: "Q3 (Jul–Sep)",
-                q4: "Q4 (Oct–Dec)",
-                all_time: "All Time",
-                custom: "Custom Range",
-              };
-              return (
-                <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold bg-[#102840]/10 dark:bg-[#FFCB05]/15 text-[#102840] dark:text-[#FFCB05]">
-                  <span>Period: {labelMap[p] || p}</span>
+              <div className="flex flex-wrap items-center gap-2">
+                {incentiveStatus?.unlocked && !showIncentiveBanner && (
                   <button
                     type="button"
-                    onClick={() => router.push("/recruiter")}
-                    className="hover:text-rose-600 cursor-pointer"
-                    title="Remove filter"
-                    aria-label="Remove period filter"
+                    onClick={() => setShowIncentiveBanner(true)}
+                    className="inline-flex items-center gap-1.5 h-9 px-3 rounded-xl bg-[#FFCB05]/20 border border-[#FFCB05] text-[#FFCB05] text-xs font-bold hover:bg-[#FFCB05]/30 transition cursor-pointer"
                   >
-                    <X className="w-3.5 h-3.5" />
+                    <Eye className="w-3.5 h-3.5" />
+                    View Incentive (₹{incentiveStatus.earnedAmount.toLocaleString("en-IN")})
                   </button>
-                </span>
-              );
-            })()}
-
-            {/* Consolidated Filter Icon Dropdown inside Recruitment Overview */}
-            <div className="relative">
-              <button
-                type="button"
-                onClick={() => {
-                  setDraftPreset(weeklyTargetInfo?.activePreset || "today");
-                  setDateFilterOpen((v) => !v);
-                }}
-                className={`inline-flex items-center gap-2 h-9 px-3.5 rounded-xl text-xs font-bold border transition cursor-pointer ${
-                  dateFilterOpen || (weeklyTargetInfo?.activePreset && weeklyTargetInfo.activePreset !== "today")
-                    ? "bg-[#102840] text-white border-[#102840]"
-                    : "bg-card text-foreground border-border hover:border-[#FFCB05]"
-                }`}
-              >
-                <Filter className="w-3.5 h-3.5 text-[#FFCB05]" />
-                <span>Filter</span>
-                {weeklyTargetInfo?.activePreset && weeklyTargetInfo.activePreset !== "today" && (
-                  <span className="px-1.5 py-0.2 rounded-full bg-[#FFCB05] text-[#102840] text-[10px] font-extrabold">
-                    1
-                  </span>
                 )}
-              </button>
 
-              {dateFilterOpen && (
-                <div className="absolute right-0 mt-2 w-80 sm:w-96 rounded-2xl border border-border bg-card shadow-2xl p-4 z-40 space-y-3">
-                  <div className="flex items-center justify-between pb-2 border-b border-border">
-                    <span className="text-xs font-extrabold uppercase tracking-wider text-foreground">
-                      Filter Period &amp; Date Range
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setDateFilterOpen(false)}
-                      className="text-muted-foreground hover:text-foreground"
-                      aria-label="Close filter dropdown"
-                    >
-                      <X className="w-4 h-4" />
-                    </button>
-                  </div>
-
-                  <div className="space-y-2.5">
-                    <FormField label="Timeline Preset">
-                      <Select
-                        value={draftPreset}
-                        onChange={(e) => setDraftPreset(e.target.value)}
-                        className="h-9 text-xs"
+                {(() => {
+                  const p = weeklyTargetInfo?.activePreset || "today";
+                  if (p === "today") return null;
+                  const labelMap: Record<string, string> = {
+                    today: "Today",
+                    yesterday: "Yesterday",
+                    this_week: "This Week",
+                    last_week: "Last Week",
+                    this_month: "This Month",
+                    last_month: "Last Month",
+                    q1: "Q1 (Jan–Mar)",
+                    q2: "Q2 (Apr–Jun)",
+                    q3: "Q3 (Jul–Sep)",
+                    q4: "Q4 (Oct–Dec)",
+                    this_year: "This Year",
+                    last_year: "Last Year",
+                    all_time: "All Time",
+                    custom: "Custom Range",
+                  };
+                  return (
+                    <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-white/10 text-[#FFCB05]">
+                      <span>Period: {labelMap[p] || p}</span>
+                      <button
+                        type="button"
+                        onClick={() => router.push("/recruiter")}
+                        className="hover:text-rose-300 cursor-pointer"
+                        title="Remove filter"
+                        aria-label="Remove period filter"
                       >
-                        <option value="this_week">This Week</option>
-                        <option value="today">Today</option>
-                        <option value="this_month">This Month</option>
-                        <option value="q1">Q1 (Jan – Mar)</option>
-                        <option value="q2">Q2 (Apr – Jun)</option>
-                        <option value="q3">Q3 (Jul – Sep)</option>
-                        <option value="q4">Q4 (Oct – Dec)</option>
-                        <option value="all_time">All Time</option>
-                        <option value="custom">Custom Date Range</option>
-                      </Select>
-                    </FormField>
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </span>
+                  );
+                })()}
 
-                    {draftPreset === "custom" && (
-                      <div className="grid grid-cols-2 gap-2">
-                        <FormField label="Start Date">
-                          <Input
-                            type="date"
-                            value={filterStartDate}
-                            onChange={(e) => setFilterStartDate(e.target.value)}
-                            className="h-9 text-xs"
-                          />
-                        </FormField>
-                        <FormField label="End Date">
-                          <Input
-                            type="date"
-                            value={filterEndDate}
-                            onChange={(e) => setFilterEndDate(e.target.value)}
-                            className="h-9 text-xs"
-                          />
-                        </FormField>
-                      </div>
+                <div className="relative">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDraftPreset(weeklyTargetInfo?.activePreset || "today");
+                      setDateFilterOpen((v) => !v);
+                    }}
+                    className={`inline-flex items-center gap-2 h-9 px-3.5 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                      dateFilterOpen || (weeklyTargetInfo?.activePreset && weeklyTargetInfo.activePreset !== "today")
+                        ? "bg-[#FFCB05] text-[#102840] border-[#FFCB05]"
+                        : "bg-white/10 text-white border-white/20 hover:bg-white/20"
+                    }`}
+                  >
+                    <Filter className="w-3.5 h-3.5" />
+                    <span>Filter</span>
+                    {weeklyTargetInfo?.activePreset && weeklyTargetInfo.activePreset !== "today" && (
+                      <span className="px-1.5 py-0.2 rounded-full bg-[#102840] text-[#FFCB05] text-[10px] font-extrabold">
+                        1
+                      </span>
                     )}
-                  </div>
+                  </button>
 
-                  <div className="flex items-center justify-between pt-2 border-t border-border">
-                    <Button
-                      type="button"
-                      variant="secondary"
-                      size="sm"
-                      onClick={() => {
-                        setDraftPreset("this_week");
-                        setDateFilterOpen(false);
-                        router.push("/recruiter");
-                      }}
-                    >
-                      Remove Filter
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="gold"
-                      size="sm"
-                      onClick={() => {
-                        setDateFilterOpen(false);
-                        if (draftPreset === "custom") {
-                          router.push(
-                            `/recruiter?start_date=${filterStartDate}&end_date=${filterEndDate}&preset=custom`
-                          );
-                        } else {
-                          router.push(`/recruiter?preset=${draftPreset}`);
-                        }
-                      }}
-                    >
-                      Apply
-                    </Button>
-                  </div>
+                  {dateFilterOpen && (
+                    <div className="absolute right-0 mt-2 w-80 sm:w-96 rounded-2xl border border-border bg-card text-foreground shadow-2xl p-4 z-40 space-y-3">
+                      <div className="flex items-center justify-between pb-2 border-b border-border">
+                        <span className="text-xs font-extrabold uppercase tracking-wider text-foreground">
+                          Filter Period &amp; Date Range
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setDateFilterOpen(false)}
+                          className="text-muted-foreground hover:text-foreground"
+                          aria-label="Close filter dropdown"
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
+                      </div>
+
+                      <div className="space-y-2.5">
+                        <FormField label="Timeline Preset">
+                          <Select
+                            value={draftPreset}
+                            onChange={(e) => setDraftPreset(e.target.value)}
+                            className="h-9 text-xs"
+                          >
+                            <option value="today">Today</option>
+                            <option value="yesterday">Yesterday</option>
+                            <option value="this_week">This Week</option>
+                            <option value="last_week">Last Week</option>
+                            <option value="this_month">This Month</option>
+                            <option value="last_month">Last Month</option>
+                            <option value="q1">Q1 (Jan – Mar)</option>
+                            <option value="q2">Q2 (Apr – Jun)</option>
+                            <option value="q3">Q3 (Jul – Sep)</option>
+                            <option value="q4">Q4 (Oct – Dec)</option>
+                            <option value="this_year">This Year</option>
+                            <option value="last_year">Last Year</option>
+                            <option value="all_time">All Time</option>
+                            <option value="custom">Custom Range</option>
+                          </Select>
+                        </FormField>
+
+                        {draftPreset === "custom" && (
+                          <div className="grid grid-cols-2 gap-2">
+                            <FormField label="Start Date">
+                              <Input
+                                type="date"
+                                value={filterStartDate}
+                                onChange={(e) => setFilterStartDate(e.target.value)}
+                                className="h-9 text-xs"
+                              />
+                            </FormField>
+                            <FormField label="End Date">
+                              <Input
+                                type="date"
+                                value={filterEndDate}
+                                onChange={(e) => setFilterEndDate(e.target.value)}
+                                className="h-9 text-xs"
+                              />
+                            </FormField>
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="flex items-center justify-between pt-2 border-t border-border">
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          size="sm"
+                          onClick={() => {
+                            setDraftPreset("today");
+                            setFilterStartDate("");
+                            setFilterEndDate("");
+                            setDateFilterOpen(false);
+                            router.push("/recruiter");
+                          }}
+                        >
+                          Clear Filter
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="gold"
+                          size="sm"
+                          onClick={() => {
+                            setDateFilterOpen(false);
+                            if (draftPreset === "custom") {
+                              router.push(
+                                `/recruiter?start_date=${filterStartDate}&end_date=${filterEndDate}&preset=custom`
+                              );
+                            } else {
+                              router.push(`/recruiter?preset=${draftPreset}`);
+                            }
+                          }}
+                        >
+                          Apply
+                        </Button>
+                      </div>
+                    </div>
+                  )}
                 </div>
+
+                <Button
+                  type="button"
+                  variant="gold"
+                  size="sm"
+                  onClick={() => router.push("/recruiter/target-monitor")}
+                >
+                  <Target className="w-3.5 h-3.5" />
+                  Target Monitor
+                </Button>
+              </div>
+            </div>
+          </Card>
+
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+            <KpiCard
+              label="Assigned Clients"
+              value={todayStats.assignedClientsCount ?? clients.length}
+              subtext="Allocated accounts"
+              icon={<Building2 className="w-5 h-5" />}
+              tone="navy"
+              onClick={() =>
+                setDrilldown({
+                  title: "Assigned Clients",
+                  value: todayStats.assignedClientsCount ?? clients.length,
+                  subtitle: "Active client accounts allocated to you",
+                  formula: "Count of active ClientTeamMemberAssignment accounts mapped to your recruiter profile.",
+                  columns: [
+                    { key: "name", label: "Client Name" },
+                    { key: "location", label: "Location" },
+                    { key: "openReqs", label: "Open Reqs", align: "right" },
+                    { key: "joined", label: "Joined", align: "right" },
+                  ],
+                  rows: clientFulfilment.map((cl) => ({
+                    name: cl.name,
+                    location: clients.find((x) => x.id === cl.id)?.location || "—",
+                    openReqs: cl.openReqsCount,
+                    joined: `${cl.joined}/${cl.openings}`,
+                  })),
+                  actionLabel: "Open Client Hub",
+                  onAction: () => router.push("/clients"),
+                })
+              }
+            />
+            <KpiCard
+              label="Open Requisitions"
+              value={todayStats.openReqsCount ?? 0}
+              subtext={`${todayStats.assignedOpenings ?? 0} openings`}
+              icon={<Briefcase className="w-5 h-5" />}
+              tone="sky"
+              onClick={() => {
+                const assignedIds = new Set(clients.map((c) => c.id));
+                const openJobs = jobs.filter((j) => assignedIds.has(j.clientId));
+                setDrilldown({
+                  title: "Open Requisitions",
+                  value: todayStats.openReqsCount ?? 0,
+                  subtitle: `${todayStats.assignedOpenings ?? 0} total openings across assigned clients`,
+                  formula: "Open job mandates belonging to your assigned client accounts.",
+                  columns: [
+                    { key: "jobCode", label: "Req Code" },
+                    { key: "title", label: "Role / Title" },
+                    { key: "client", label: "Client" },
+                    { key: "openings", label: "Openings", align: "right" },
+                  ],
+                  rows: openJobs.map((j) => ({
+                    jobCode: j.jobCode,
+                    title: j.title,
+                    client: clients.find((c) => c.id === j.clientId)?.name || "—",
+                    openings: j.openings ?? "—",
+                  })),
+                  actionLabel: "View Requisitions",
+                  onAction: () => router.push("/clients"),
+                });
+              }}
+            />
+            <KpiCard
+              label="Scheduled Interviews"
+              value={todayStats.scheduledInterviewsCount ?? 0}
+              subtext="Upcoming interviews"
+              icon={<CalendarDays className="w-5 h-5" />}
+              tone="amber"
+              onClick={() => {
+                const ivCands = candidates.filter((c) =>
+                  c.interviews?.some((i) => i.status === "SCHEDULED")
+                );
+                setDrilldown({
+                  title: "Scheduled Interviews",
+                  value: todayStats.scheduledInterviewsCount ?? 0,
+                  subtitle: "Candidates with upcoming scheduled interviews",
+                  formula: "Count of SCHEDULED interviews across candidates in the active timeline.",
+                  columns: [
+                    { key: "name", label: "Candidate" },
+                    { key: "client", label: "Client" },
+                    { key: "status", label: "Status" },
+                  ],
+                  rows: ivCands.map((c) => ({
+                    name: `${c.fullName} (${c.candidateCode})`,
+                    client: c.clientName,
+                    status: c.status,
+                  })),
+                  actionLabel: "View in My Pipeline",
+                  onAction: () => router.push("/recruiter/candidates?stage=INTERVIEWED"),
+                });
+              }}
+            />
+            <KpiCard
+              label="Quota Gap"
+              value={Math.max(
+                0,
+                (weeklyTargetInfo?.weeklyTarget ?? dailyTarget) -
+                  (weeklyTargetInfo?.weeklySourced ?? 0)
               )}
-            </div>
-
-            <Button
-              type="button"
-              variant="secondary"
-              size="sm"
-              onClick={() => router.push("/recruiter/target-monitor")}
-            >
-              <Target className="w-3.5 h-3.5 text-[#FFCB05]" />
-              Open Target Monitor
-            </Button>
+              subtext="Target − Joined"
+              icon={<Target className="w-5 h-5" />}
+              tone="gold"
+              onClick={() =>
+                setDrilldown({
+                  title: "Quota Gap",
+                  value: Math.max(
+                    0,
+                    (weeklyTargetInfo?.weeklyTarget ?? dailyTarget) -
+                      (weeklyTargetInfo?.weeklySourced ?? 0)
+                  ),
+                  subtitle: `Active Period: ${weeklyTargetInfo?.activePreset || "today"}`,
+                  formula: `Assigned Target (${weeklyTargetInfo?.weeklyTarget ?? dailyTarget}) − Achieved Joined (${weeklyTargetInfo?.weeklySourced ?? 0}).`,
+                  actionLabel: "Open Target Monitor",
+                  onAction: () => router.push("/recruiter/target-monitor"),
+                })
+              }
+            />
+            <KpiCard
+              label="Absconded"
+              value={
+                todayStats.abscondedTotal ??
+                candidates.filter((c) => c.status === "ABSCONDED").length
+              }
+              subtext="Need backfill"
+              icon={<AlertTriangle className="w-5 h-5" />}
+              tone="amber"
+              onClick={() => {
+                const absCands = candidates.filter((c) => c.status === "ABSCONDED");
+                setDrilldown({
+                  title: "Absconded Candidates",
+                  value: todayStats.abscondedTotal ?? absCands.length,
+                  subtitle: "Profiles marked ABSCONDED requiring backfill",
+                  formula: "Count of candidates with status ABSCONDED in the active period. Post-joining absconds automatically reduce Joined target achievement by 1.",
+                  columns: [
+                    { key: "name", label: "Candidate" },
+                    { key: "client", label: "Client" },
+                    { key: "sourcingDate", label: "Date" },
+                  ],
+                  rows: absCands.map((c) => ({
+                    name: `${c.fullName} (${c.candidateCode})`,
+                    client: c.clientName,
+                    sourcingDate: c.sourcingDate,
+                  })),
+                  actionLabel: "View in My Pipeline",
+                  onAction: () => router.push("/recruiter/candidates"),
+                });
+              }}
+            />
+            <KpiCard
+              label="Pending Billing"
+              value={todayStats.pendingBillingCount ?? 0}
+              subtext="Joined − Billed"
+              icon={<Receipt className="w-5 h-5" />}
+              tone="emerald"
+              onClick={() => {
+                const pendCands = candidates.filter(
+                  (c) => c.status === "JOINED" && !c.billedAt
+                );
+                setDrilldown({
+                  title: "Pending Billing",
+                  value: todayStats.pendingBillingCount ?? 0,
+                  subtitle: "Joined candidates awaiting client invoice/billing",
+                  formula: "Joined candidates (JOINED) minus Billed candidates (BILLED).",
+                  columns: [
+                    { key: "name", label: "Candidate" },
+                    { key: "client", label: "Client" },
+                    { key: "doj", label: "DOJ" },
+                  ],
+                  rows: pendCands.map((c) => ({
+                    name: `${c.fullName} (${c.candidateCode})`,
+                    client: c.clientName,
+                    doj: c.joinedDate || "—",
+                  })),
+                  actionLabel: "View Joined Candidates",
+                  onAction: () => router.push("/recruiter/candidates?stage=JOINED"),
+                });
+              }}
+            />
           </div>
-        </div>
 
-        {/* Primary Metric Cards: Sourced, Interviewed, Selected, Joined, Billed (STANCO Outline Borders Only) */}
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
-          {([
-            {
-              stage: "SOURCED",
-              label: "Sourced",
-              count: lifecycleStages.find((s) => s.key === "SOURCED")?.count ?? todayStats.sourcedToday,
-              border: "border-2 border-[#102840] dark:border-[#FFCB05]/70",
-              countText: "text-[#102840] dark:text-white",
-            },
-            {
-              stage: "INTERVIEWED",
-              label: "Interviewed",
-              count: lifecycleStages.find((s) => s.key === "INTERVIEWED")?.count ?? 0,
-              border: "border-2 border-[#FFCB05]",
-              countText: "text-[#102840] dark:text-[#FFCB05]",
-            },
-            {
-              stage: "TO_BE_JOINED",
-              label: "Selected",
-              count: lifecycleStages.find((s) => s.key === "TO_BE_JOINED")?.count ?? todayStats.selectedTotal,
-              border: "border-2 border-[#102840] dark:border-[#FFCB05]/70",
-              countText: "text-[#102840] dark:text-white",
-            },
-            {
-              stage: "JOINED",
-              label: "Joined",
-              count: lifecycleStages.find((s) => s.key === "JOINED")?.count ?? todayStats.joinedTotal,
-              border: "border-2 border-[#FFCB05]",
-              countText: "text-[#102840] dark:text-[#FFCB05]",
-            },
-            {
-              stage: "BILLED",
-              label: "Billed",
-              count: lifecycleStages.find((s) => s.key === "BILLED")?.count ?? 0,
-              border: "border-2 border-[#102840] dark:border-[#FFCB05]/70",
-              countText: "text-[#102840] dark:text-white",
-            },
-          ] as const).map((card) => (
-            <button
-              key={card.stage}
-              type="button"
-              onClick={() => router.push(`/recruiter/candidates?stage=${card.stage}`)}
-              className="text-left rounded-xl bg-white dark:bg-slate-900 p-4 shadow-sm hover:shadow-md hover:scale-[1.01] transition-all cursor-pointer"
-            >
-              <div className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
-                {card.label}
-              </div>
-              <div className={`text-3xl font-extrabold mt-1 tabular-nums ${card.countText}`}>
-                {card.count}
-              </div>
-              <div className="text-[11px] font-semibold text-muted-foreground mt-1">
-                View in My Sourced &rarr;
-              </div>
-            </button>
-          ))}
-        </div>
+          <TargetSummaryCard
+            title="Target"
+            assignedTarget={weeklyTargetInfo?.weeklyTarget ?? 0}
+            achieved={weeklyTargetInfo?.weeklySourced ?? 0}
+            stages={{
+              sourced: lifecycleStages.find((s) => s.key === "SOURCED")?.count ?? todayStats.sourcedToday,
+              submitted:
+                lifecycleStages.find((s) => s.key === "TO_BE_INTERVIEWED")?.count ??
+                todayStats.submittedTotal ??
+                candidates.filter((c) => c.status === "SUBMITTED").length,
+              interviewed: lifecycleStages.find((s) => s.key === "INTERVIEWED")?.count ?? 0,
+              selected: lifecycleStages.find((s) => s.key === "TO_BE_JOINED")?.count ?? todayStats.selectedTotal,
+              offered: todayStats.offeredTotal ?? candidates.filter((c) => c.status === "OFFERED").length,
+              joined: lifecycleStages.find((s) => s.key === "JOINED")?.count ?? todayStats.joinedTotal,
+              billed: lifecycleStages.find((s) => s.key === "BILLED")?.count ?? 0,
+            }}
+            onStageClick={(stageKey) => {
+              const p = weeklyTargetInfo?.activePreset || "today";
+              const filterQs =
+                p === "custom" && filterStartDate && filterEndDate
+                  ? `&preset=custom&start_date=${filterStartDate}&end_date=${filterEndDate}`
+                  : p !== "today"
+                    ? `&preset=${p}`
+                    : "";
+              router.push(`/recruiter/candidates?stage=${stageKey}${filterQs}`);
+            }}
+          />
 
-        {/* Integrated Weekly Target Progress Block (Sun–Sat, resets Saturday night) */}
-        {(() => {
-          const wTarget = weeklyTargetInfo?.weeklyTarget ?? 0;
-          const wSourced = weeklyTargetInfo?.weeklySourced ?? 0;
-          const wRemaining = Math.max(0, wTarget - wSourced);
-          const wPct = wTarget > 0 ? Math.round((wSourced / wTarget) * 1000) / 10 : null;
-          return (
-            <div className="rounded-xl bg-muted/40 border border-border p-4 space-y-2.5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <Target className="w-4 h-4 text-[#FFCB05]" />
-                  <span className="text-xs font-bold uppercase tracking-wider text-foreground">
-                    Weekly Target
-                  </span>
-                </div>
-                <span className="text-sm font-extrabold text-[#102840] dark:text-[#FFCB05] tabular-nums">
-                  {wPct !== null ? `${wPct}% Achieved` : "Target Unassigned"}
-                </span>
+          {/* Client Mandate Fulfilment (Assigned Clients) */}
+          <Card className="p-4">
+            <div className="flex items-center justify-between mb-3">
+              <div>
+                <h3 className="text-sm font-bold text-foreground flex items-center gap-1.5">
+                  <Building2 className="w-4 h-4 text-[#102840] dark:text-[#FFCB05]" />
+                  Client Mandate Fulfilment
+                </h3>
+                <p className="text-xs text-muted-foreground">
+                  Your assigned client openings vs. confirmed joinings
+                </p>
               </div>
-              <div className="w-full h-2.5 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
-                <div
-                  className="h-full rounded-full bg-gradient-to-r from-[#102840] to-[#FFCB05] transition-all"
-                  style={{ width: `${Math.min(100, wPct ?? 0)}%` }}
-                />
-              </div>
-              <div className="grid grid-cols-3 gap-2 text-xs pt-0.5">
-                <div>
-                  <span className="text-muted-foreground">Assigned Target: </span>
-                  <strong className="text-foreground tabular-nums">{wTarget}</strong>
-                </div>
-                <div>
-                  <span className="text-muted-foreground">Sourced This Week: </span>
-                  <strong className="text-emerald-600 dark:text-emerald-400 tabular-nums">
-                    {wSourced}
-                  </strong>
-                </div>
-                <div className="text-right">
-                  <span className="text-muted-foreground">Remaining: </span>
-                  <strong className="text-amber-600 dark:text-[#FFCB05] tabular-nums">
-                    {wRemaining}
-                  </strong>
-                </div>
-              </div>
+              <span className="text-xs font-semibold text-muted-foreground">
+                {clientFulfilment.length} Assigned {clientFulfilment.length === 1 ? "Client" : "Clients"}
+              </span>
             </div>
-          );
-        })()}
-      </Card>
 
-      {/* Add Candidate — Hover-to-Open Collapsible Entry Card */}
-      {(() => {
+            {clientFulfilment.length === 0 ? (
+              <p className="text-xs text-muted-foreground py-4 text-center">
+                No clients assigned yet.
+              </p>
+            ) : (
+              (() => {
+                const visibleClients = clientFulfilment.slice((clientPage - 1) * 8, clientPage * 8);
+                const gridColsClass =
+                  visibleClients.length === 1
+                    ? "grid-cols-1"
+                    : visibleClients.length === 2
+                      ? "grid-cols-1 sm:grid-cols-2"
+                      : visibleClients.length === 3
+                        ? "grid-cols-1 sm:grid-cols-2 lg:grid-cols-3"
+                        : "grid-cols-1 sm:grid-cols-2 lg:grid-cols-4";
+                return (
+                  <>
+                    <div className={`grid ${gridColsClass} gap-3`}>
+                      {visibleClients.map((c) => {
+                        const pct = Math.min(100, Math.max(0, c.fillRatePct));
+                        return (
+                          <div key={c.id} className="rounded-xl bg-muted/40 p-3 space-y-1.5">
+                            <div className="flex items-center justify-between gap-2 text-xs">
+                              <span className="font-bold text-foreground truncate">{c.name}</span>
+                              <span className="shrink-0 tabular-nums font-bold text-[#102840] dark:text-[#FFCB05]">
+                                {c.joined}/{c.openings} ({c.fillRatePct}%)
+                              </span>
+                            </div>
+                            <div className="h-2 w-full rounded-full bg-muted overflow-hidden">
+                              <div
+                                className="h-full rounded-full bg-gradient-to-r from-[#102840] to-[#FFCB05] transition-all duration-500"
+                                style={{ width: `${pct}%` }}
+                              />
+                            </div>
+                            <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+                              <span>{c.openReqsCount} open reqs</span>
+                              <span>Balance: {c.balance}</span>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                    <TablePagination
+                      page={clientPage}
+                      pageSize={8}
+                      totalItems={clientFulfilment.length}
+                      onPageChange={setClientPage}
+                      className="mt-3 rounded-xl border border-border/60"
+                    />
+                  </>
+                );
+              })()
+            )}
+          </Card>
+        </>
+      )}
+
+      {/* Add Candidate — Hover-to-Open Collapsible Entry Card (Pipeline Mode) */}
+      {mode !== "overview" && (() => {
         const hasActiveEntryDraft = Boolean(
           form.fullName.trim() ||
             form.mobile.trim() ||
@@ -1528,17 +1870,17 @@ export function RecruiterWorkspaceClient({
               <div className="flex items-center gap-3">
                 <div>
                   <div className="text-[11px] font-bold uppercase tracking-[0.16em] text-[#FFCB05]">
-                    ADD NEW CANDIDATE
+                    TALENT INTAKE
                   </div>
                   <h2 className="text-base sm:text-lg font-extrabold mt-0.5 flex items-center gap-2">
-                    Choose Entry Method
+                    Profile &amp; Import
                     <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white/10 text-[10px] font-semibold text-slate-200">
                       <ChevronDown
                         className={`w-3 h-3 text-[#FFCB05] transition-transform duration-700 ease-in-out ${
                           isEntryExpanded ? "rotate-180" : "rotate-0"
                         }`}
                       />
-                      {isEntryExpanded ? "Open" : "Hover to open"}
+                      {isEntryExpanded ? "Expanded" : "Hover to expand"}
                     </span>
                   </h2>
                 </div>
@@ -1561,7 +1903,7 @@ export function RecruiterWorkspaceClient({
                   }}
                 >
                   <UserCheck className="w-3.5 h-3.5" />
-                  Candidate Entry
+                  Profile Entry
                 </Button>
                 <Button
                   type="button"
@@ -1571,7 +1913,7 @@ export function RecruiterWorkspaceClient({
                   onClick={() => setBulkOpen(true)}
                 >
                   <FileSpreadsheet className="w-3.5 h-3.5 text-[#FFCB05]" />
-                  Excel Upload
+                  Excel Import
                 </Button>
                 <Button
                   type="button"
@@ -1609,16 +1951,29 @@ export function RecruiterWorkspaceClient({
                 Upload a resume to auto-populate Candidate Name, Mobile, Email, Qualification, and Experience below for review before saving.
               </p>
             </div>
-            <label className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-[#102840] text-white text-xs font-semibold cursor-pointer hover:bg-[#102840]/90">
-              <FileCheck2 className="w-3.5 h-3.5 text-[#FFCB05]" />
-              <span>{parsingCv ? "Parsing CV..." : cvFile ? cvFile.name : "Choose CV File"}</span>
-              <input
-                type="file"
-                accept=".pdf,.docx,.txt"
-                className="hidden"
-                onChange={(e) => handleSelectNewCv(e.target.files?.[0] || null)}
-              />
-            </label>
+            <div className="flex items-center gap-2">
+              <label className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-[#102840] text-white text-xs font-semibold cursor-pointer hover:bg-[#102840]/90">
+                <FileCheck2 className="w-3.5 h-3.5 text-[#FFCB05]" />
+                <span>{parsingCv ? "Parsing CV..." : cvFile ? cvFile.name : "Choose CV File"}</span>
+                <input
+                  type="file"
+                  accept=".pdf,.docx,.txt"
+                  className="hidden"
+                  onChange={(e) => handleSelectNewCv(e.target.files?.[0] || null)}
+                />
+              </label>
+              {(cvFile || hasActiveEntryDraft) && (
+                <button
+                  type="button"
+                  onClick={handleRemoveCv}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-rose-300 bg-rose-50 text-rose-700 hover:bg-rose-100 dark:border-rose-800 dark:bg-rose-950/40 dark:text-rose-300 text-xs font-semibold cursor-pointer transition"
+                  title="Remove CV and unfill all form fields"
+                >
+                  <X className="w-3.5 h-3.5" />
+                  <span>Remove CV</span>
+                </button>
+              )}
+            </div>
           </div>
         )}
 
@@ -1740,6 +2095,7 @@ export function RecruiterWorkspaceClient({
                         clientId: cid,
                         otherClientId: "",
                         jobRequirementId: "",
+                        otherJobRequirementId: "",
                         workLocation: c?.location || form.workLocation,
                       });
                     }}
@@ -1749,6 +2105,19 @@ export function RecruiterWorkspaceClient({
                     {clients.map((c) => (
                       <option key={c.id} value={c.id}>
                         {c.name}
+                      </option>
+                    ))}
+                  </Select>
+                </FormField>
+                <FormField label="Job Position">
+                  <Select
+                    value={form.jobRequirementId}
+                    onChange={(e) => setForm({ ...form, jobRequirementId: e.target.value })}
+                  >
+                    <option value="">Auto-map client role</option>
+                    {filteredJobs.map((j) => (
+                      <option key={j.id} value={j.id}>
+                        {j.jobCode} — {j.title}
                       </option>
                     ))}
                   </Select>
@@ -1770,7 +2139,7 @@ export function RecruiterWorkspaceClient({
                       setForm({
                         ...form,
                         otherClientId: ocid,
-                        jobRequirementId: "",
+                        otherJobRequirementId: "",
                         workLocation: oc?.location || fallback?.location || form.workLocation,
                       });
                     }}
@@ -1783,13 +2152,18 @@ export function RecruiterWorkspaceClient({
                     ))}
                   </Select>
                 </FormField>
-                <FormField label="Job Position">
+                <FormField label="Cross-Client Job Position">
                   <Select
-                    value={form.jobRequirementId}
-                    onChange={(e) => setForm({ ...form, jobRequirementId: e.target.value })}
+                    value={form.otherJobRequirementId}
+                    disabled={!form.otherClientId}
+                    onChange={(e) =>
+                      setForm({ ...form, otherJobRequirementId: e.target.value })
+                    }
                   >
-                    <option value="">Auto-map client role</option>
-                    {filteredJobs.map((j) => (
+                    <option value="">
+                      {form.otherClientId ? "Auto-map cross-client role" : "Select Other Client first"}
+                    </option>
+                    {otherFilteredJobs.map((j) => (
                       <option key={j.id} value={j.id}>
                         {j.jobCode} — {j.title}
                       </option>
@@ -2032,18 +2406,35 @@ export function RecruiterWorkspaceClient({
                         ? `${cvFile.name} (${formatFileSize(cvFile.size)})`
                         : "Attach CV / PDF (Auto-fills Form)"}
                   </label>
-                  {cvFile && (
+                  {cvParseScore && (
+                    <span
+                      className={`inline-flex items-center gap-1 h-9 px-2.5 rounded-xl text-xs font-bold border ${
+                        cvParseScore.grade === "High"
+                          ? "bg-emerald-500/10 text-emerald-700 border-emerald-500/30 dark:text-emerald-300"
+                          : cvParseScore.grade === "Medium"
+                            ? "bg-amber-500/10 text-amber-700 border-amber-500/30 dark:text-amber-300"
+                            : "bg-rose-500/10 text-rose-700 border-rose-500/30 dark:text-rose-300"
+                      }`}
+                      title={
+                        cvParseScore.issues.length > 0
+                          ? `Review: ${cvParseScore.issues.join(" • ")}`
+                          : "All key fields parsed accurately"
+                      }
+                    >
+                      Parse: {cvParseScore.score}% ({cvParseScore.grade})
+                    </span>
+                  )}
+                  {(cvFile || hasActiveEntryDraft) && (
                     <Button
                       type="button"
-                      variant="ghost"
-                      size="icon"
-                      onClick={() => {
-                        handleSelectNewCv(null);
-                        if (fileInputRef.current) fileInputRef.current.value = "";
-                      }}
-                      title="Remove selected CV"
+                      variant="secondary"
+                      size="sm"
+                      onClick={handleRemoveCv}
+                      className="h-9 text-xs border border-rose-300 text-rose-700 hover:bg-rose-50 dark:border-rose-800 dark:text-rose-300 dark:hover:bg-rose-950/40"
+                      title="Remove CV and unfill all form fields"
                     >
-                      <X className="w-4 h-4" />
+                      <X className="w-3.5 h-3.5 mr-1" />
+                      Remove CV
                     </Button>
                   )}
                   <Input
@@ -2075,7 +2466,7 @@ export function RecruiterWorkspaceClient({
       })()}
 
       {/* Internal Referrals & Payment Reminders (if any) */}
-      {referrals.length > 0 && (
+      {mode !== "pipeline" && referrals.length > 0 && (
         <Card className="overflow-hidden">
           <div className="px-5 py-3 border-b border-border flex items-center justify-between">
             <div className="flex items-center gap-2">
@@ -2128,12 +2519,13 @@ export function RecruiterWorkspaceClient({
       )}
 
       {/* My Sourced Candidates Table (Complete Details, No Embedded CV Preview) */}
+      {mode !== "overview" && (
       <Card className="overflow-hidden">
         <div className="px-5 py-3.5 border-b border-border space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h3 className="text-sm sm:text-base font-bold text-foreground">
-                My Sourced Candidates
+                My Pipeline
               </h3>
               <p className="text-xs text-muted-foreground">
                 Complete candidate profile details, status tracking, and optional CV download
@@ -2145,6 +2537,15 @@ export function RecruiterWorkspaceClient({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <Button
+              type="button"
+              variant="gold"
+              size="sm"
+              onClick={() => setReportModalOpen(true)}
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5" />
+              Generate Report
+            </Button>
             <div className="relative flex-1 min-w-[200px]">
               <Search className="w-4 h-4 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2" />
               <Input
@@ -2211,7 +2612,7 @@ export function RecruiterWorkspaceClient({
                 }}
               >
                 <X className="w-3.5 h-3.5" />
-                Remove Filter
+                Clear Filter
               </Button>
             )}
           </div>
@@ -2575,38 +2976,23 @@ export function RecruiterWorkspaceClient({
             </tbody>
           </table>
         </div>
+        <TablePagination
+          page={safeCandidatesPage}
+          totalItems={filteredCandidates.length}
+          onPageChange={setCandidatesPage}
+        />
       </Card>
+      )}
 
-      {/* Daily Reports & Drafts History (with CV & Bulk Excel Preview) */}
+      {/* Daily Activity Reports (Auto-synced on candidate add/import, Full Records Preview) */}
+      {mode !== "pipeline" && (
       <Card className="overflow-hidden">
         <div className="px-5 py-3.5 border-b border-border flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
           <div>
             <h3 className="text-sm sm:text-base font-bold">Daily Reports</h3>
             <p className="text-xs text-muted-foreground">
-              Today&apos;s entries save to your cumulative draft and auto-submit to your Manager at end of day
+              Automatically synced whenever candidates or spreadsheets are added — click Preview to inspect full day records
             </p>
-          </div>
-          <div className="flex items-center gap-2">
-            <Input
-              value={reportRemarks}
-              onChange={(e) => setReportRemarks(e.target.value)}
-              placeholder="Optional remarks for today's report..."
-              className="h-9 text-xs w-56"
-            />
-            <Button
-              variant="gold"
-              size="sm"
-              loading={submittingReport}
-              disabled={todayReportRow?.status === "APPROVED"}
-              onClick={handleSubmitDailyReport}
-            >
-              <Send className="w-3.5 h-3.5" />
-              {todayReportRow?.status === "DRAFT"
-                ? "Update Draft"
-                : todayReportRow?.status === "RETURNED"
-                  ? "Resubmit Report"
-                  : "Submit Report"}
-            </Button>
           </div>
         </div>
         <div className="overflow-x-auto">
@@ -2619,20 +3005,18 @@ export function RecruiterWorkspaceClient({
                 <th className="px-3 py-2.5 text-right font-bold">Selected</th>
                 <th className="px-3 py-2.5 text-right font-bold">Joined</th>
                 <th className="px-3 py-2.5 text-left font-bold">Attachments</th>
-                <th className="px-3 py-2.5 text-left font-bold">Status</th>
-                <th className="px-3 py-2.5 text-left font-bold">Manager Remarks</th>
                 <th className="px-4 py-2.5 text-right font-bold">Preview</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border">
-              {myReports.length === 0 ? (
+              {filteredReports.length === 0 ? (
                 <tr>
-                  <td colSpan={9} className="px-5 py-6 text-center text-xs text-muted-foreground">
-                    No daily reports recorded yet.
+                  <td colSpan={7} className="px-5 py-6 text-center text-xs text-muted-foreground">
+                    No daily reports recorded for this period.
                   </td>
                 </tr>
               ) : (
-                myReports.map((r) => {
+                latestReports.map((r) => {
                   const dayCandidates = candidates.filter((c) => c.sourcingDate === r.reportDate);
                   const cvCount = dayCandidates.filter((c) => Boolean(c.attachment)).length;
                   const excelCount = (r.bulkFiles || []).length;
@@ -2663,19 +3047,6 @@ export function RecruiterWorkspaceClient({
                           </span>
                         </div>
                       </td>
-                      <td className="px-3 py-2.5">
-                        <div className="flex items-center gap-1.5 flex-wrap">
-                          <StatusBadge status={r.status} />
-                          {r.status === "DRAFT" && (
-                            <span className="text-[10.5px] font-medium text-muted-foreground">
-                              Auto-submits at End of Day
-                            </span>
-                          )}
-                        </div>
-                      </td>
-                      <td className="px-3 py-2.5 text-muted-foreground">
-                        {r.managerRemarks || "—"}
-                      </td>
                       <td className="px-4 py-2.5 text-right whitespace-nowrap">
                         <Button
                           type="button"
@@ -2697,7 +3068,13 @@ export function RecruiterWorkspaceClient({
             </tbody>
           </table>
         </div>
+        <TablePagination
+          page={safeReportsPage}
+          totalItems={filteredReports.length}
+          onPageChange={setReportsPage}
+        />
       </Card>
+      )}
 
       {/* Daily Report & Draft Preview Modal (with CVs & Bulk Excel Copies) */}
       {(() => {
@@ -3243,6 +3620,14 @@ export function RecruiterWorkspaceClient({
           </form>
         )}
       </Drawer>
+
+      <ReportBuilderModal
+        open={reportModalOpen}
+        onClose={() => setReportModalOpen(false)}
+        defaultSource="my_sourced_candidates"
+        userRole="RECRUITER"
+      />
+      <StatDrilldownModal data={drilldown} onClose={() => setDrilldown(null)} />
     </div>
   );
 }

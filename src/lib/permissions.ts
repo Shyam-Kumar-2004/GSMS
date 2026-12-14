@@ -59,7 +59,7 @@ export const FEATURE_DEFINITIONS: FeatureDefinition[] = [
   },
   {
     key: "INSTANT_REPORTS",
-    label: "Instant Report Generation",
+    label: "Report Generation",
     description: "Custom report builder with field selection, filters, preview, and Excel/CSV export",
   },
   {

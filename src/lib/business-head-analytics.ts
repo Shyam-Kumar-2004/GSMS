@@ -1,6 +1,7 @@
 import { prisma } from "@/lib/prisma";
 import { computeLifecycleMetrics } from "@/lib/lifecycle";
 import { mapToSourcingChannel, parsePeriodRange } from "@/lib/utils";
+import { scaleMonthlyTarget } from "./performance";
 
 function shiftIsoDays(iso: string, deltaDays: number): string {
   const d = new Date(`${iso}T00:00:00Z`);
@@ -27,16 +28,22 @@ export interface BusinessHeadAnalyticsData {
   overview: {
     totalOpenings: number;
     openReqsCount: number;
+    closedReqsCount: number;
+    slaOverdue: number;
     activeClients: number;
     activeManagers: number;
     totalRecruiters: number;
     activeRecruiters: number;
     sourced: number;
+    submitted: number;
     toBeInterviewed: number;
     interviewed: number;
     toBeJoined: number;
+    offered: number;
     joined: number;
+    achieved: number;
     billed: number;
+    absconded: number;
     totalTarget: number;
     targetAchievementPct: number;
     fillRatePct: number;
@@ -94,8 +101,10 @@ export interface BusinessHeadAnalyticsData {
     isActive: boolean;
     target: number;
     sourced: number;
+    submitted: number;
     interviews: number;
     toBeJoined: number;
+    offered: number;
     joined: number;
     billed: number;
     achievementPct: number;
@@ -199,6 +208,7 @@ export async function loadBusinessHeadAnalytics(
     members,
     clients,
     openJobs,
+    closedReqsCount,
     candidates,
     prevCandidates,
     yearCandidates,
@@ -241,7 +251,10 @@ export async function loadBusinessHeadAnalytics(
       }),
       prisma.jobRequirement.findMany({
         where: { organizationId, NOT: { status: "CLOSED" } },
-        select: { openings: true, clientId: true },
+        select: { openings: true, clientId: true, deadline: true },
+      }),
+      prisma.jobRequirement.count({
+        where: { organizationId, status: "CLOSED" },
       }),
       prisma.candidate.findMany({
         where: {
@@ -304,7 +317,7 @@ export async function loadBusinessHeadAnalytics(
       }),
       prisma.recruitmentTarget.findMany({
         where: { organizationId },
-        orderBy: { targetDate: "desc" },
+        orderBy: [{ updatedAt: "desc" }, { targetDate: "desc" }],
       }),
     ]);
 
@@ -329,17 +342,32 @@ export async function loadBusinessHeadAnalytics(
 
   const targetMap = new Map<string, number>();
   for (const t of targets) {
-    if (!targetMap.has(t.teamMemberId)) targetMap.set(t.teamMemberId, t.sourcingTarget);
+    if (!targetMap.has(t.teamMemberId)) {
+      targetMap.set(t.teamMemberId, scaleMonthlyTarget(t.sourcingTarget, startDate, endDate, activePreset));
+    }
   }
 
   const totalOpenings = openJobs.reduce((s, j) => s + j.openings, 0);
-  const totalTarget = members.reduce((s, m) => s + (targetMap.get(m.id) ?? 10), 0);
+  const todaySlaIso = new Date().toISOString().slice(0, 10);
+  const slaOverdueCount = openJobs.filter(
+    (j) => j.deadline && j.deadline < todaySlaIso
+  ).length;
+  const totalTarget = members.reduce(
+    (s, m) => s + (targetMap.get(m.id) ?? scaleMonthlyTarget(60, startDate, endDate, activePreset)),
+    0
+  );
   const sourcedCount = periodSourced.length;
   const toBeInterviewedCount = stageMap.get("TO_BE_INTERVIEWED") ?? 0;
+  const submittedCount = toBeInterviewedCount;
   const interviewedCount = stageMap.get("INTERVIEWED") ?? 0;
   const toBeJoinedCount = stageMap.get("TO_BE_JOINED") ?? 0;
+  const offeredCount = periodSourced.filter(
+    (c) => ["OFFERED", "JOINED", "BILLED"].includes(c.status) || Boolean(c.offeredAt)
+  ).length;
   const joinedCount = Math.max(stageMap.get("JOINED") ?? 0, periodJoiners.length);
   const billedCount = stageMap.get("BILLED") ?? 0;
+  const abscondedCount = periodSourced.filter((c) => c.status === "ABSCONDED").length;
+  const achievedCount = joinedCount;
 
   // Sourcing channels (all 5 core channels)
   const coreChannels = ["Field Sourcing", "Employee Referral", "Social Media", "Campus", "Drive"];
@@ -360,16 +388,38 @@ export async function loadBusinessHeadAnalytics(
   // Recruiter-wise performance
   const recruiterPerformance = members.map((m) => {
     const mc = periodSourced.filter((c) => c.recruiterId === m.id);
+    const msub = mc.filter(
+      (c) =>
+        [
+          "SUBMITTED",
+          "TO_BE_INTERVIEWED",
+          "INTERVIEW_SCHEDULED",
+          "SECOND_ROUND",
+          "INTERVIEWED",
+          "SELECTED",
+          "OFFERED",
+          "TO_BE_JOINED",
+          "JOINED",
+          "BILLED",
+        ].includes(c.status) ||
+        ["TO_BE_INTERVIEWED", "INTERVIEWED", "TO_BE_JOINED", "JOINED", "BILLED"].includes(
+          c.lifecycleStage
+        )
+    ).length;
     const mi = interviews.filter((i) => i.scheduledById === m.id).length;
     const mtbj = mc.filter(
       (c) =>
         ["TO_BE_JOINED", "SELECTED", "OFFERED", "JOINED", "BILLED"].includes(c.status) ||
         ["TO_BE_JOINED", "JOINED", "BILLED"].includes(c.lifecycleStage)
     ).length;
+    const moff = mc.filter(
+      (c) => ["OFFERED", "JOINED", "BILLED"].includes(c.status) || Boolean(c.offeredAt)
+    ).length;
     const mj = mc.filter((c) => ["JOINED", "BILLED"].includes(c.status)).length;
+    const mAchieved = mj;
     const mb = mc.filter((c) => c.status === "BILLED" || Boolean(c.billedAt)).length;
-    const target = targetMap.get(m.id) ?? 10;
-    const achievementPct = target > 0 ? Math.round((mc.length / target) * 1000) / 10 : 0;
+    const target = targetMap.get(m.id) ?? scaleMonthlyTarget(60, startDate, endDate, activePreset);
+    const achievementPct = target > 0 ? Math.round((mAchieved / target) * 1000) / 10 : 0;
     const joinRatePct = mc.length > 0 ? Math.round((mj / mc.length) * 1000) / 10 : 0;
 
     // Daily rows for Recruiter Performance Monitor
@@ -405,8 +455,10 @@ export async function loadBusinessHeadAnalytics(
       isActive: m.isActive && m.user.isActive,
       target,
       sourced: mc.length,
+      submitted: msub,
       interviews: mi,
       toBeJoined: mtbj,
+      offered: moff,
       joined: mj,
       billed: mb,
       achievementPct,
@@ -631,19 +683,25 @@ export async function loadBusinessHeadAnalytics(
     overview: {
       totalOpenings,
       openReqsCount: openJobs.length,
+      closedReqsCount,
+      slaOverdue: slaOverdueCount,
       activeClients: clients.filter((c) => c.status !== "CLOSED").length,
       activeManagers: managers.filter((m) => m.user.isActive).length,
       totalRecruiters: members.length,
       activeRecruiters: members.filter((m) => m.isActive && m.user.isActive).length,
       sourced: sourcedCount,
+      submitted: submittedCount,
       toBeInterviewed: toBeInterviewedCount,
       interviewed: interviewedCount,
       toBeJoined: toBeJoinedCount,
+      offered: offeredCount,
       joined: joinedCount,
+      achieved: achievedCount,
       billed: billedCount,
+      absconded: abscondedCount,
       totalTarget,
       targetAchievementPct:
-        totalTarget > 0 ? Math.round((sourcedCount / totalTarget) * 1000) / 10 : 0,
+        totalTarget > 0 ? Math.round((achievedCount / totalTarget) * 1000) / 10 : 0,
       fillRatePct:
         totalOpenings > 0 ? Math.min(100, Math.round((joinedCount / totalOpenings) * 1000) / 10) : 0,
       joinConversionPct:

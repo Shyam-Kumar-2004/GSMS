@@ -1,9 +1,12 @@
 "use client";
 
+import { HeaderProfileAvatar } from "./header-profile-avatar";
+
 import React, { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
+  AlertTriangle,
   Award,
   Briefcase,
   CheckCircle2,
@@ -12,8 +15,11 @@ import {
   FileCheck2,
   FileSpreadsheet,
   Filter,
+  Gift,
   Handshake,
+  Receipt,
   RotateCcw,
+  Send,
   Settings2,
   Target,
   TrendingUp,
@@ -25,18 +31,24 @@ import { toast } from "sonner";
 import { Button, Card, FormField, Input, KpiCard, Modal, Select } from "./ui/primitives";
 import { cn } from "@/lib/utils";
 import type { LifecycleStageMetric } from "@/lib/lifecycle";
-import { RecruitmentLifecycle } from "./recruitment-lifecycle";
+import { TargetSummaryCard } from "./target-summary-card";
+import { StatDrilldownModal, type StatDrilldownData } from "./stat-drilldown-modal";
 
 interface MemberRow {
   id: string;
   name: string;
   employeeCode: string;
   isActive: boolean;
+  submitted?: number;
+  offered?: number;
+  billed?: number;
   joined: number;
   selected: number;
   cvsSourced: number;
   interviews: number;
   target: number;
+  monthlyTarget?: number;
+  targetDate?: string | null;
   achievementPct: number;
   isSelectedFilter: boolean;
 }
@@ -85,13 +97,20 @@ export function ManagerDashboardClient({
   };
   recruitingOverview: {
     activeJobs: number;
+    closedJobs?: number;
     totalOpenings: number;
     toBeInterviewed: number;
     interviewsScheduled: number;
     interviewsAttended: number;
     selected: number;
     joined: number;
+    achieved?: number;
     billed: number;
+    slaOverdue?: number;
+    submitted?: number;
+    offered?: number;
+    absconded?: number;
+    pendingBilling?: number;
   };
   sourcingChannelsOverview: {
     totalSourced: number;
@@ -120,6 +139,7 @@ export function ManagerDashboardClient({
   const [savingTarget, setSavingTarget] = useState(false);
   const [savingRefConfig, setSavingRefConfig] = useState(false);
   const [savingInc, setSavingInc] = useState(false);
+  const [drilldown, setDrilldown] = useState<StatDrilldownData | null>(null);
 
   const todayLocalIso = (() => {
     const d = new Date();
@@ -143,22 +163,30 @@ export function ManagerDashboardClient({
     string,
     { sourcingTarget: number; interviewTarget: number; selectionTarget: number }
   > = {
-    DAILY: { sourcingTarget: 10, interviewTarget: 4, selectionTarget: 1 },
-    WEEKLY: { sourcingTarget: 60, interviewTarget: 24, selectionTarget: 6 },
-    MONTHLY: { sourcingTarget: 260, interviewTarget: 104, selectionTarget: 26 },
+    DAILY: { sourcingTarget: 3, interviewTarget: 2, selectionTarget: 1 },
+    WEEKLY: { sourcingTarget: 15, interviewTarget: 8, selectionTarget: 4 },
+    MONTHLY: { sourcingTarget: 60, interviewTarget: 30, selectionTarget: 15 },
   };
+
+  function buildTargetFormForMember(memberId: string) {
+    const member = memberRows.find((m) => m.id === memberId) || memberRows[0];
+    const startDt = member?.targetDate || todayLocalIso;
+    return {
+      teamMemberId: member?.id || memberId,
+      periodType: "MONTHLY",
+      targetDate: startDt,
+      targetEndDate: computeAutoPeriodEndDate(startDt, "MONTHLY"),
+      sourcingTarget: member?.monthlyTarget ?? 60,
+      interviewTarget: 30,
+      selectionTarget: 15,
+    };
+  }
 
   const [refForm, setRefForm] = useState(referralConfig);
   const [incForm, setIncForm] = useState(incentiveConfig);
-  const [targetForm, setTargetForm] = useState({
-    teamMemberId: memberRows[0]?.id || "",
-    periodType: "WEEKLY",
-    targetDate: todayLocalIso,
-    targetEndDate: computeAutoPeriodEndDate(todayLocalIso, "WEEKLY"),
-    sourcingTarget: 60,
-    interviewTarget: 24,
-    selectionTarget: 6,
-  });
+  const [targetForm, setTargetForm] = useState(() =>
+    buildTargetFormForMember(memberRows[0]?.id || "")
+  );
 
   const totals = memberRows.reduce(
     (acc, m) => ({
@@ -269,14 +297,17 @@ export function ManagerDashboardClient({
       {/* Overview Header Banner + Consolidated Single Filter Dropdown */}
       <Card className="overflow-visible">
         <div className="bg-[#102840] rounded-2xl px-5 py-4 text-white flex flex-col md:flex-row md:items-center justify-between gap-3">
-          <div>
-            <div className="text-[11px] font-bold uppercase tracking-[0.16em] text-[#FFCB05]">
-              STANCO SOLUTIONS &middot; MANAGER COMMAND
+          <div className="flex items-center gap-3">
+            <HeaderProfileAvatar name={managerName} />
+            <div>
+              <div className="text-[11px] font-bold uppercase tracking-[0.16em] text-[#FFCB05]">
+                STANCO SOLUTIONS &middot; MANAGER COMMAND
+              </div>
+              <h2 className="text-lg sm:text-xl font-extrabold mt-0.5">Overview</h2>
+              <p className="text-xs text-slate-300 mt-0.5">
+                {managerName} &middot; {department}
+              </p>
             </div>
-            <h2 className="text-lg sm:text-xl font-extrabold mt-0.5">Overview</h2>
-            <p className="text-xs text-slate-300 mt-0.5">
-              {managerName} &middot; {department}
-            </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -331,13 +362,18 @@ export function ManagerDashboardClient({
                           className="h-9 text-xs"
                         >
                           <option value="today">Today</option>
+                          <option value="yesterday">Yesterday</option>
                           <option value="this_week">This Week</option>
+                          <option value="last_week">Last Week</option>
                           <option value="this_month">This Month</option>
+                          <option value="last_month">Last Month</option>
                           <option value="q1">Q1 (Jan – Mar)</option>
                           <option value="q2">Q2 (Apr – Jun)</option>
                           <option value="q3">Q3 (Jul – Sep)</option>
                           <option value="q4">Q4 (Oct – Dec)</option>
-                          <option value="custom">Custom Date Range</option>
+                          <option value="this_year">This Year</option>
+                          <option value="last_year">Last Year</option>
+                          <option value="custom">Custom Range</option>
                         </Select>
                       </FormField>
                     </div>
@@ -374,7 +410,7 @@ export function ManagerDashboardClient({
                         router.push("/manager");
                       }}
                     >
-                      Remove Filter
+                      Clear Filter
                     </Button>
                     <Button
                       type="button"
@@ -413,35 +449,36 @@ export function ManagerDashboardClient({
 
             <Button
               type="button"
-              variant="secondary"
+              variant="gold"
               size="sm"
-              className="bg-white/10 text-white border-white/20 hover:bg-white/20 hover:border-[#FFCB05]"
               onClick={() => setIncModalOpen(true)}
             >
-              <Award className="w-4 h-4 text-[#FFCB05]" />
+              <Award className="w-4 h-4" />
               Incentive Policy
             </Button>
             <Button
               type="button"
-              variant="secondary"
+              variant="gold"
               size="sm"
-              className="bg-white/10 text-white border-white/20 hover:bg-white/20 hover:border-[#FFCB05]"
               onClick={() => setRefModalOpen(true)}
             >
-              <Settings2 className="w-4 h-4 text-[#FFCB05]" />
+              <Settings2 className="w-4 h-4" />
               Referral Policy
             </Button>
-            <Link href="/reports?status=PENDING">
-              <Button
-                variant="secondary"
-                size="sm"
-                className="bg-white/10 text-white border-white/20 hover:bg-white/20 hover:border-[#FFCB05]"
-              >
-                <ClipboardCheck className="w-4 h-4 text-[#FFCB05]" />
-                Pending ({summary.pendingApprovals})
+            <Link href="/reports">
+              <Button variant="gold" size="sm">
+                <ClipboardCheck className="w-4 h-4" />
+                Daily Reports
               </Button>
             </Link>
-            <Button variant="gold" size="sm" onClick={() => setTargetModalOpen(true)}>
+            <Button
+              variant="gold"
+              size="sm"
+              onClick={() => {
+                setTargetForm(buildTargetFormForMember(targetForm.teamMemberId || memberRows[0]?.id || ""));
+                setTargetModalOpen(true);
+              }}
+            >
               <Target className="w-4 h-4" />
               Assign Target
             </Button>
@@ -449,104 +486,275 @@ export function ManagerDashboardClient({
         </div>
       </Card>
 
-      {/* Executive-Style Compact KPI Strip (matching Business Head layout) */}
+      {/* Executive-Style Compact KPI Strip */}
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
         <KpiCard
-          label="Openings"
+          label="Open Requisitions"
           value={recruitingOverview.totalOpenings}
-          subtext={`${recruitingOverview.activeJobs} active jobs`}
+          subtext={`${recruitingOverview.activeJobs} active mandates`}
           icon={<Briefcase className="w-5 h-5" />}
           tone="navy"
+          onClick={() =>
+            setDrilldown({
+              title: "Open Requisitions",
+              value: recruitingOverview.totalOpenings,
+              subtitle: `${recruitingOverview.activeJobs} active job mandates`,
+              formula: "Sum of openings across all OPEN job requirements in the organization.",
+              actionLabel: "Open Client Hub",
+              onAction: () => router.push("/clients"),
+            })
+          }
         />
         <KpiCard
-          label="Sourced"
-          value={sourcingChannelsOverview.totalSourced}
-          subtext={`Target: ${totals.target}`}
-          icon={<TrendingUp className="w-5 h-5" />}
-          tone="gold"
-        />
-        <KpiCard
-          label="To Be Joined"
-          value={recruitingOverview.selected}
-          subtext="Cleared interviews"
-          icon={<CheckCircle2 className="w-5 h-5" />}
+          label="Submitted"
+          value={recruitingOverview.submitted ?? 0}
+          subtext="Awaiting interview"
+          icon={<Send className="w-5 h-5" />}
           tone="sky"
+          onClick={() =>
+            setDrilldown({
+              title: "Submitted Profiles",
+              value: recruitingOverview.submitted ?? 0,
+              subtitle: `Active Period: ${activePreset}`,
+              formula: "Candidates submitted to clients (SUBMITTED / TO_BE_INTERVIEWED and downstream stages) in the active timeline.",
+              columns: [
+                { key: "name", label: "Recruiter" },
+                { key: "submitted", label: "Submitted", align: "right" },
+              ],
+              rows: memberRows.map((m) => ({ name: m.name, submitted: m.submitted ?? 0 })),
+              actionLabel: "View Submitted Candidates",
+              onAction: () =>
+                router.push(`/candidates?stage=TO_BE_INTERVIEWED&start_date=${startDate}&end_date=${endDate}&preset=${activePreset}`),
+            })
+          }
         />
         <KpiCard
           label="Joined"
           value={recruitingOverview.joined}
-          subtext="Onboarded"
+          subtext="Deployed"
           icon={<UserCheck className="w-5 h-5" />}
           tone="emerald"
+          onClick={() =>
+            setDrilldown({
+              title: "Joined Candidates",
+              value: recruitingOverview.joined,
+              subtitle: `Active Period: ${activePreset}`,
+              formula: "Confirmed joiners (JOINED / BILLED) excluding post-joining absconded profiles.",
+              columns: [
+                { key: "name", label: "Recruiter" },
+                { key: "joined", label: "Joined", align: "right" },
+                { key: "target", label: "Target", align: "right" },
+              ],
+              rows: memberRows.map((m) => ({ name: m.name, joined: m.joined, target: m.target })),
+              actionLabel: "View Joined Candidates",
+              onAction: () =>
+                router.push(`/candidates?stage=JOINED&start_date=${startDate}&end_date=${endDate}&preset=${activePreset}`),
+            })
+          }
         />
         <KpiCard
           label="Billed"
           value={recruitingOverview.billed}
-          subtext="Verified billing"
+          subtext="Invoiced"
           icon={<Handshake className="w-5 h-5" />}
           tone="amber"
+          onClick={() =>
+            setDrilldown({
+              title: "Billed Placements",
+              value: recruitingOverview.billed,
+              subtitle: `Active Period: ${activePreset}`,
+              formula: "Joined candidates invoiced to clients (status BILLED or billedAt populated).",
+              columns: [
+                { key: "name", label: "Recruiter" },
+                { key: "billed", label: "Billed", align: "right" },
+              ],
+              rows: memberRows.map((m) => ({ name: m.name, billed: m.billed ?? 0 })),
+              actionLabel: "View Billed Candidates",
+              onAction: () =>
+                router.push(`/candidates?stage=BILLED&start_date=${startDate}&end_date=${endDate}&preset=${activePreset}`),
+            })
+          }
         />
         <KpiCard
-          label="Target Achieved"
-          value={`${totals.target > 0 ? Math.round((sourcingChannelsOverview.totalSourced / totals.target) * 1000) / 10 : 0}%`}
-          subtext={`${sourcingChannelsOverview.totalSourced}/${totals.target} achieved`}
-          icon={<Target className="w-5 h-5" />}
-          tone="emerald"
+          label="Pending Billing"
+          value={recruitingOverview.pendingBilling ?? 0}
+          subtext="Joined − Billed"
+          icon={<Receipt className="w-5 h-5" />}
+          tone="gold"
+          onClick={() =>
+            setDrilldown({
+              title: "Pending Billing",
+              value: recruitingOverview.pendingBilling ?? 0,
+              subtitle: "Joined candidates awaiting client billing",
+              formula: `Joined (${recruitingOverview.joined}) − Billed (${recruitingOverview.billed}).`,
+              actionLabel: "View Joined Candidates",
+              onAction: () =>
+                router.push(`/candidates?stage=JOINED&start_date=${startDate}&end_date=${endDate}&preset=${activePreset}`),
+            })
+          }
+        />
+        <KpiCard
+          label="Absconded"
+          value={recruitingOverview.absconded ?? 0}
+          subtext="Need backfill"
+          icon={<AlertTriangle className="w-5 h-5" />}
+          tone="amber"
+          onClick={() =>
+            setDrilldown({
+              title: "Absconded Candidates",
+              value: recruitingOverview.absconded ?? 0,
+              subtitle: `Active Period: ${activePreset}`,
+              formula: "Candidates marked ABSCONDED in the active period requiring backfill.",
+              actionLabel: "Open Talent Directory",
+              onAction: () =>
+                router.push(`/candidates?start_date=${startDate}&end_date=${endDate}&preset=${activePreset}`),
+            })
+          }
         />
       </div>
 
       {/* Compact Operational Status Pills — Equal Spacing in One Line */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 text-xs">
-        <span className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-full bg-card border border-border font-semibold whitespace-nowrap">
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+        <Link
+          href="/manager/performance#leaderboard"
+          className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-full bg-card border border-border font-semibold hover:border-[#FFCB05] hover:bg-[#FFCB05]/10 hover:shadow-[0_0_12px_rgba(255,203,5,0.28)] transition-all whitespace-nowrap"
+        >
           <Users className="w-3.5 h-3.5 text-[#102840] dark:text-[#FFCB05] shrink-0" />
           {summary.activeRecruiters}/{summary.totalRecruiters} Active Recruiters
-        </span>
-        <span className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-full bg-card border border-border font-semibold whitespace-nowrap">
-          <Handshake className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400 shrink-0" />
-          Vendor Sourced: <strong className="tabular-nums">{summary.vendorSourcing}</strong>
-        </span>
-        <Link
-          href="/reports?status=PENDING"
-          className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-full bg-amber-500/10 border border-amber-500/30 text-amber-700 dark:text-amber-300 font-semibold hover:bg-amber-500/20 transition whitespace-nowrap"
-        >
-          <Clock className="w-3.5 h-3.5 shrink-0" />
-          Pending Reports: <strong className="tabular-nums">{summary.pendingApprovals}</strong>
         </Link>
         <Link
-          href="/reports?status=APPROVED"
-          className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-full bg-emerald-500/10 border border-emerald-500/30 text-emerald-700 dark:text-emerald-300 font-semibold hover:bg-emerald-500/20 transition whitespace-nowrap"
+          href="/reports"
+          className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-full bg-card border border-border font-semibold text-[#102840] dark:text-[#FFCB05] hover:border-[#FFCB05] hover:bg-[#FFCB05]/10 hover:shadow-[0_0_12px_rgba(255,203,5,0.28)] transition-all whitespace-nowrap"
         >
-          <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-          Approved: <strong className="tabular-nums">{summary.approvedReports}</strong>
-        </Link>
-        <Link
-          href="/reports?status=RETURNED"
-          className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-full bg-rose-500/10 border border-rose-500/30 text-rose-700 dark:text-rose-300 font-semibold hover:bg-rose-500/20 transition whitespace-nowrap"
-        >
-          <RotateCcw className="w-3.5 h-3.5 shrink-0" />
-          Returned: <strong className="tabular-nums">{summary.returnedReports}</strong>
+          <ClipboardCheck className="w-3.5 h-3.5 text-[#102840] dark:text-[#FFCB05] shrink-0" />
+          Daily Reports
         </Link>
       </div>
 
-      {/* 6-Stage Recruitment Lifecycle Funnel */}
-      <RecruitmentLifecycle
-        stages={lifecycleStages}
-        title="Team Recruitment Lifecycle"
-        onStageClick={(stageKey) => router.push(`/candidates?stage=${stageKey}`)}
-        compact
+      {/* Unified Target Summary Card (Joined-Based Achievement) */}
+      <TargetSummaryCard
+        title="Team Target"
+        assignedTarget={totals.target}
+        achieved={recruitingOverview.achieved ?? recruitingOverview.joined}
+        stages={{
+          sourced: sourcingChannelsOverview.totalSourced,
+          submitted: recruitingOverview.submitted ?? recruitingOverview.toBeInterviewed,
+          interviewed: recruitingOverview.interviewsAttended,
+          selected: recruitingOverview.selected,
+          offered: recruitingOverview.offered ?? recruitingOverview.selected,
+          joined: recruitingOverview.joined,
+          billed: recruitingOverview.billed,
+        }}
+        onStageClick={(stageKey) =>
+          router.push(
+            `/candidates?stage=${stageKey}&start_date=${startDate}&end_date=${endDate}&preset=${activePreset}`
+          )
+        }
       />
 
-      {/* Recruiting & Sourcing Channels Components */}
+      {/* Full-Width Recruiter Performance Table */}
+      <Card className="overflow-hidden">
+        <div className="px-5 py-3 border-b border-border flex items-center justify-between">
+          <div>
+            <h3 className="text-sm font-bold text-foreground">Recruiter Performance</h3>
+            <p className="text-xs text-muted-foreground">
+              Click any recruiter to filter lifecycle and sourcing metrics
+            </p>
+          </div>
+          <span className="text-xs font-semibold text-muted-foreground tabular-nums">
+            {memberRows.length} Recruiters
+          </span>
+        </div>
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead className="bg-[#102840] text-white text-[11px] uppercase tracking-wider">
+              <tr>
+                <th className="px-5 py-3 text-left font-bold text-[#FFCB05]">Recruiter</th>
+                <th className="px-3 py-3 text-right font-bold">Sourced</th>
+                <th className="px-3 py-3 text-right font-bold">Submitted</th>
+                <th className="px-3 py-3 text-right font-bold">Interviewed</th>
+                <th className="px-3 py-3 text-right font-bold">Selected</th>
+                <th className="px-3 py-3 text-right font-bold">Offered</th>
+                <th className="px-3 py-3 text-right font-bold">Joined</th>
+                <th className="px-3 py-3 text-right font-bold">Billed</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-border">
+              {memberRows.map((m) => (
+                <tr
+                  key={m.id}
+                  className={cn(
+                    "hover:bg-[#FFCB05]/10 transition",
+                    m.isSelectedFilter && "bg-[#FFCB05]/15"
+                  )}
+                >
+                  <td className="px-5 py-2.5 font-semibold text-foreground">
+                    <Link
+                      href={`/manager?week_start=${startDate}&week_end=${endDate}&year=${year}&member_id=${m.id}`}
+                      className="flex items-center gap-2.5 hover:text-[#102840] dark:hover:text-[#FFCB05]"
+                    >
+                      <span className="w-7 h-7 rounded-full bg-[#102840] text-[#FFCB05] text-xs font-bold flex items-center justify-center shrink-0">
+                        {m.name.slice(0, 1).toUpperCase()}
+                      </span>
+                      <span>{m.name}</span>
+                    </Link>
+                  </td>
+                  <td className="px-3 py-2.5 text-right tabular-nums font-semibold">
+                    {m.cvsSourced}
+                  </td>
+                  <td className="px-3 py-2.5 text-right tabular-nums font-semibold text-sky-700 dark:text-sky-400">
+                    {m.submitted ?? 0}
+                  </td>
+                  <td className="px-3 py-2.5 text-right tabular-nums font-semibold">
+                    {m.interviews}
+                  </td>
+                  <td className="px-3 py-2.5 text-right tabular-nums font-bold text-indigo-600 dark:text-indigo-400">
+                    {m.selected}
+                  </td>
+                  <td className="px-3 py-2.5 text-right tabular-nums font-semibold text-violet-600 dark:text-violet-400">
+                    {m.offered ?? 0}
+                  </td>
+                  <td className="px-3 py-2.5 text-right tabular-nums font-bold text-emerald-600 dark:text-emerald-400">
+                    {m.joined}
+                  </td>
+                  <td className="px-3 py-2.5 text-right tabular-nums font-bold text-amber-600 dark:text-[#FFCB05]">
+                    {m.billed ?? 0}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+            <tfoot className="bg-muted/60 border-t border-border font-bold">
+              <tr>
+                <td className="px-5 py-2.5">Total</td>
+                <td className="px-3 py-2.5 text-right tabular-nums">{totals.cvsSourced}</td>
+                <td className="px-3 py-2.5 text-right tabular-nums">
+                  {memberRows.reduce((s, m) => s + (m.submitted ?? 0), 0)}
+                </td>
+                <td className="px-3 py-2.5 text-right tabular-nums">{totals.interviews}</td>
+                <td className="px-3 py-2.5 text-right tabular-nums">{totals.selected}</td>
+                <td className="px-3 py-2.5 text-right tabular-nums">
+                  {memberRows.reduce((s, m) => s + (m.offered ?? 0), 0)}
+                </td>
+                <td className="px-3 py-2.5 text-right tabular-nums">{totals.joined}</td>
+                <td className="px-3 py-2.5 text-right tabular-nums">
+                  {memberRows.reduce((s, m) => s + (m.billed ?? 0), 0)}
+                </td>
+              </tr>
+            </tfoot>
+          </table>
+        </div>
+      </Card>
+
+      {/* Recruitment Operations & Sourcing Channels (Bottom) */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        {/* Recruiting Component */}
         <Card className="overflow-hidden">
           <div className="px-5 py-3 border-b border-border flex items-center justify-between">
             <div className="flex items-center gap-2">
               <Briefcase className="w-4 h-4 text-[#102840] dark:text-[#FFCB05]" />
               <div>
-                <h3 className="text-sm font-bold text-foreground">Recruiting</h3>
+                <h3 className="text-sm font-bold text-foreground">Recruitment Operations</h3>
                 <p className="text-xs text-muted-foreground">
-                  Active jobs, interviews, selections, joinings &amp; billing
+                  Active mandates, interviews, selections, deployments &amp; billing
                 </p>
               </div>
             </div>
@@ -554,13 +762,13 @@ export function ManagerDashboardClient({
               href="/jobs"
               className="text-xs font-bold text-[#102840] dark:text-[#FFCB05] hover:underline"
             >
-              View Jobs →
+              View Requisitions →
             </Link>
           </div>
           <div className="p-4 grid grid-cols-2 sm:grid-cols-4 gap-2.5">
             <div className="rounded-xl bg-muted/40 border border-border p-3">
               <div className="text-[10.5px] font-semibold text-muted-foreground uppercase">
-                Active Jobs
+                Active Mandates
               </div>
               <div className="text-xl font-extrabold text-foreground tabular-nums mt-0.5">
                 {recruitingOverview.activeJobs}
@@ -594,12 +802,11 @@ export function ManagerDashboardClient({
               <div className="text-xl font-extrabold text-emerald-600 dark:text-emerald-400 tabular-nums mt-0.5">
                 {recruitingOverview.joined} / {recruitingOverview.billed}
               </div>
-              <div className="text-[11px] text-muted-foreground">Onboarded / Billed</div>
+              <div className="text-[11px] text-muted-foreground">Deployed / Invoiced</div>
             </div>
           </div>
         </Card>
 
-        {/* Sourcing Channels Component (Renamed from Total Sourced in Period; Job Portal removed) */}
         <Card className="overflow-hidden">
           <div className="px-5 py-3 border-b border-border flex items-center justify-between">
             <div className="flex items-center gap-2">
@@ -615,7 +822,7 @@ export function ManagerDashboardClient({
               href="/candidates"
               className="text-xs font-bold text-[#102840] dark:text-[#FFCB05] hover:underline"
             >
-              View Candidates →
+              View Talent Pool →
             </Link>
           </div>
           <div className="p-4 space-y-2.5">
@@ -644,110 +851,17 @@ export function ManagerDashboardClient({
         </Card>
       </div>
 
-      {/* Full-Width Recruiter Performance Table (Weekly KPI component removed) */}
-      <Card className="overflow-hidden">
-        <div className="px-5 py-3 border-b border-border flex items-center justify-between">
-          <div>
-            <h3 className="text-sm font-bold text-foreground">Recruiter Performance</h3>
-            <p className="text-xs text-muted-foreground">
-              Click any recruiter to filter lifecycle and sourcing metrics
-            </p>
-          </div>
-          <span className="text-xs font-semibold text-muted-foreground tabular-nums">
-            {memberRows.length} Recruiters
-          </span>
-        </div>
-        <div className="overflow-x-auto">
-          <table className="w-full text-sm">
-            <thead className="bg-[#102840] text-white text-[11px] uppercase tracking-wider">
-              <tr>
-                <th className="px-5 py-3 text-left font-bold text-[#FFCB05]">Recruiter</th>
-                <th className="px-3 py-3 text-right font-bold">Joined</th>
-                <th className="px-3 py-3 text-right font-bold">To Be Joined</th>
-                <th className="px-3 py-3 text-right font-bold">Sourced</th>
-                <th className="px-3 py-3 text-right font-bold">Interviews</th>
-                <th className="px-5 py-3 text-right font-bold">Target vs Ach.</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-border">
-              {memberRows.map((m) => (
-                <tr
-                  key={m.id}
-                  className={cn(
-                    "hover:bg-[#FFCB05]/10 transition",
-                    m.isSelectedFilter && "bg-[#FFCB05]/15"
-                  )}
-                >
-                  <td className="px-5 py-2.5 font-semibold text-foreground">
-                    <Link
-                      href={`/manager?week_start=${startDate}&week_end=${endDate}&year=${year}&member_id=${m.id}`}
-                      className="flex items-center gap-2.5 hover:text-[#102840] dark:hover:text-[#FFCB05]"
-                    >
-                      <span className="w-7 h-7 rounded-full bg-[#102840] text-[#FFCB05] text-xs font-bold flex items-center justify-center shrink-0">
-                        {m.name.slice(0, 1).toUpperCase()}
-                      </span>
-                      <span>{m.name}</span>
-                    </Link>
-                  </td>
-                  <td className="px-3 py-2.5 text-right tabular-nums font-bold text-emerald-600 dark:text-emerald-400">
-                    {m.joined}
-                  </td>
-                  <td className="px-3 py-2.5 text-right tabular-nums font-bold text-sky-600 dark:text-sky-400">
-                    {m.selected}
-                  </td>
-                  <td className="px-3 py-2.5 text-right tabular-nums font-semibold">
-                    {m.cvsSourced}
-                  </td>
-                  <td className="px-3 py-2.5 text-right tabular-nums font-semibold">
-                    {m.interviews}
-                  </td>
-                  <td className="px-5 py-2.5 text-right whitespace-nowrap">
-                    <span className="text-xs tabular-nums text-muted-foreground mr-2">
-                      {m.cvsSourced}/{m.target}
-                    </span>
-                    <span
-                      className={cn(
-                        "px-2.5 py-0.5 rounded-full text-[11px] font-bold",
-                        m.achievementPct >= 100
-                          ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
-                          : m.achievementPct >= 70
-                            ? "bg-amber-500/15 text-amber-700 dark:text-amber-300"
-                            : "bg-rose-500/12 text-rose-600 dark:text-rose-300"
-                      )}
-                    >
-                      {m.achievementPct}%
-                    </span>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-            <tfoot className="bg-muted/60 border-t border-border font-bold">
-              <tr>
-                <td className="px-5 py-2.5">Total</td>
-                <td className="px-3 py-2.5 text-right tabular-nums">{totals.joined}</td>
-                <td className="px-3 py-2.5 text-right tabular-nums">{totals.selected}</td>
-                <td className="px-3 py-2.5 text-right tabular-nums">{totals.cvsSourced}</td>
-                <td className="px-3 py-2.5 text-right tabular-nums">{totals.interviews}</td>
-                <td className="px-5 py-2.5 text-right text-xs text-muted-foreground tabular-nums">
-                  Target: {totals.target}
-                </td>
-              </tr>
-            </tfoot>
-          </table>
-        </div>
-      </Card>
-
       {/* Configure Internal Referral Payment Policy Modal */}
       <Modal
         open={refModalOpen}
         onClose={() => setRefModalOpen(false)}
-        title="Internal Referral Payment Policy"
-        subtitle="Configure DOJ eligibility period, payout amount, and recruiter reminder timing"
+        title="Referral Policy"
+        subtitle="Configure DOJ eligibility, payout, and reminder days"
       >
         <form onSubmit={handleSaveReferralConfig} className="space-y-4">
           <div className="grid grid-cols-2 gap-3">
             <FormField
-              label="Eligibility Period (Days after DOJ)"
+              label="Eligibility Days"
               required
             >
               <Input
@@ -761,7 +875,7 @@ export function ManagerDashboardClient({
                 required
               />
             </FormField>
-            <FormField label="Reminder Lead Time (Days before)">
+            <FormField label="Reminder Days">
               <Input
                 type="number"
                 min={0}
@@ -774,7 +888,7 @@ export function ManagerDashboardClient({
             </FormField>
           </div>
           <div className="grid grid-cols-2 gap-3">
-            <FormField label="Referral Payout Amount">
+            <FormField label="Payout Amount">
               <Input
                 type="number"
                 min={0}
@@ -793,7 +907,7 @@ export function ManagerDashboardClient({
               />
             </FormField>
           </div>
-          <FormField label="Policy Notes">
+          <FormField label="Notes">
             <Input
               value={refForm.notes}
               onChange={(e) => setRefForm({ ...refForm, notes: e.target.value })}
@@ -816,13 +930,13 @@ export function ManagerDashboardClient({
         open={targetModalOpen}
         onClose={() => setTargetModalOpen(false)}
         title="Assign Recruitment Target"
-        subtitle="Set sourcing, interview, and selection goals for a recruiter"
+        subtitle="Set monthly joining target for a recruiter"
       >
         <form onSubmit={handleAssignTarget} className="space-y-4">
           <FormField label="Recruiter" required>
             <Select
               value={targetForm.teamMemberId}
-              onChange={(e) => setTargetForm({ ...targetForm, teamMemberId: e.target.value })}
+              onChange={(e) => setTargetForm(buildTargetFormForMember(e.target.value))}
               required
             >
               {memberRows.map((m) => (
@@ -839,7 +953,7 @@ export function ManagerDashboardClient({
                 value={targetForm.periodType}
                 onChange={(e) => {
                   const nextPeriod = e.target.value;
-                  const preset = PERIOD_TARGET_PRESETS[nextPeriod] || PERIOD_TARGET_PRESETS.WEEKLY;
+                  const preset = PERIOD_TARGET_PRESETS[nextPeriod] || PERIOD_TARGET_PRESETS.MONTHLY;
                   setTargetForm((prev) => ({
                     ...prev,
                     periodType: nextPeriod,
@@ -848,8 +962,6 @@ export function ManagerDashboardClient({
                   }));
                 }}
               >
-                <option value="DAILY">Daily</option>
-                <option value="WEEKLY">Weekly</option>
                 <option value="MONTHLY">Monthly</option>
               </Select>
             </FormField>
@@ -885,8 +997,8 @@ export function ManagerDashboardClient({
             <strong>{targetForm.targetEndDate}</strong> ({targetForm.periodType.toLowerCase()}). Both dates and target numbers remain editable.
           </p>
 
-          <div className="grid grid-cols-3 gap-3">
-            <FormField label="Sourced Target" required>
+          <div>
+            <FormField label="Joining Target" required>
               <Input
                 type="number"
                 min={0}
@@ -895,26 +1007,6 @@ export function ManagerDashboardClient({
                   setTargetForm({ ...targetForm, sourcingTarget: Number(e.target.value) })
                 }
                 required
-              />
-            </FormField>
-            <FormField label="Interviews">
-              <Input
-                type="number"
-                min={0}
-                value={targetForm.interviewTarget}
-                onChange={(e) =>
-                  setTargetForm({ ...targetForm, interviewTarget: Number(e.target.value) })
-                }
-              />
-            </FormField>
-            <FormField label="Selections">
-              <Input
-                type="number"
-                min={0}
-                value={targetForm.selectionTarget}
-                onChange={(e) =>
-                  setTargetForm({ ...targetForm, selectionTarget: Number(e.target.value) })
-                }
               />
             </FormField>
           </div>
@@ -934,8 +1026,8 @@ export function ManagerDashboardClient({
       <Modal
         open={incModalOpen}
         onClose={() => setIncModalOpen(false)}
-        title="Recruiter Incentive Policy & Preset"
-        subtitle="Automatically unlocked for recruiters when their cumulative joined candidates fulfill the overall client requirement"
+        title="Incentive Policy"
+        subtitle="Unlocked when joined candidates fulfill the client requirement"
       >
         <form onSubmit={handleSaveIncentiveConfig} className="space-y-4">
           <FormField label="Quick Preset">
@@ -988,7 +1080,7 @@ export function ManagerDashboardClient({
             </Select>
           </FormField>
 
-          <FormField label="Incentive Preset Title" required>
+          <FormField label="Preset Title" required>
             <Input
               value={incForm.presetName}
               onChange={(e) => setIncForm({ ...incForm, presetName: e.target.value })}
@@ -998,7 +1090,7 @@ export function ManagerDashboardClient({
           </FormField>
 
           <div className="grid grid-cols-2 gap-3">
-            <FormField label="Base Incentive Amount (₹)" required>
+            <FormField label="Base Bonus (₹)" required>
               <Input
                 type="number"
                 min={0}
@@ -1011,8 +1103,8 @@ export function ManagerDashboardClient({
               />
             </FormField>
             <FormField
-              label="Per Extra Joining (₹)"
-              hint="Optional bonus per joined candidate above client requirement"
+              label="Extra Joining (₹)"
+              hint="Bonus per extra joining"
             >
               <Input
                 type="number"
@@ -1026,7 +1118,7 @@ export function ManagerDashboardClient({
             </FormField>
           </div>
 
-          <FormField label="Incentive Details / Payout Notes">
+          <FormField label="Policy Notes">
             <Input
               value={incForm.description}
               onChange={(e) => setIncForm({ ...incForm, description: e.target.value })}
@@ -1049,11 +1141,12 @@ export function ManagerDashboardClient({
               Cancel
             </Button>
             <Button type="submit" variant="gold" loading={savingInc}>
-              Save Incentive Policy
+              Save Policy
             </Button>
           </div>
         </form>
       </Modal>
+      <StatDrilldownModal data={drilldown} onClose={() => setDrilldown(null)} />
     </div>
   );
 }

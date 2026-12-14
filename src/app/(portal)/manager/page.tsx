@@ -2,8 +2,9 @@ import React from "react";
 import { prisma } from "@/lib/prisma";
 import { requirePageUser, resolveEffectiveManagerId } from "@/lib/auth";
 import { mapToSourcingChannel, parsePeriodRange } from "@/lib/utils";
-import { computeLifecycleMetrics } from "@/lib/lifecycle";
+import { candidateMatchesLifecycleStage, computeLifecycleMetrics } from "@/lib/lifecycle";
 import { autoFinalizeExpiredDraftReports } from "@/lib/auto-finalize-reports";
+import { scaleMonthlyTarget } from "@/lib/performance";
 import { ManagerDashboardClient } from "@/components/manager-dashboard-client";
 
 export default async function ManagerDashboardPage({
@@ -55,15 +56,14 @@ export default async function ManagerDashboardPage({
     sp.member_id && memberIds.includes(sp.member_id) ? sp.member_id : null;
   const scopedMemberIds = selectedMemberId ? [selectedMemberId] : memberIds;
 
-  const [openJobs, candidates, interviews, targets, reports, refConfig, incentiveConfig, clients] =
+  const [openJobs, candidates, interviews, targets, reports, refConfig, incentiveConfig, clients, closedJobsCount] =
     await Promise.all([
     prisma.jobRequirement.findMany({
       where: {
         organizationId: user.organizationId,
-        assignedManagerId: managerId,
         NOT: { status: "CLOSED" },
       },
-      select: { id: true, openings: true, status: true },
+      select: { id: true, openings: true, status: true, deadline: true },
     }),
     prisma.candidate.findMany({
       where: {
@@ -104,7 +104,7 @@ export default async function ManagerDashboardPage({
         organizationId: user.organizationId,
         teamMemberId: { in: memberIds },
       },
-      orderBy: { targetDate: "desc" },
+      orderBy: [{ updatedAt: "desc" }, { targetDate: "desc" }],
     }),
     prisma.dailyReport.findMany({
       where: { organizationId: user.organizationId, managerId, NOT: { status: "DRAFT" } },
@@ -117,12 +117,17 @@ export default async function ManagerDashboardPage({
       where: { organizationId: user.organizationId },
     }),
     prisma.client.findMany({
-      where: { organizationId: user.organizationId, managerId },
+      where: { organizationId: user.organizationId },
       select: { id: true, name: true },
       orderBy: { name: "asc" },
     }),
+    prisma.jobRequirement.count({
+      where: { organizationId: user.organizationId, status: "CLOSED" },
+    }),
   ]);
 
+  const todayIso = new Date().toISOString().slice(0, 10);
+  const slaOverdueCount = openJobs.filter((j) => j.deadline && j.deadline < todayIso).length;
   const totalRequirement = openJobs.reduce((sum, j) => sum + j.openings, 0);
   const scopedCandidates = selectedMemberId
     ? candidates.filter((c) => c.recruiterId === selectedMemberId)
@@ -140,6 +145,11 @@ export default async function ManagerDashboardPage({
   const selectedCount = stageMap.get("TO_BE_JOINED") ?? 0;
   const joinedCount = stageMap.get("JOINED") ?? 0;
   const billedCount = stageMap.get("BILLED") ?? 0;
+  const submittedCount = toBeInterviewedCount;
+  const offeredCount = scopedCandidates.filter((c) => c.status === "OFFERED").length;
+  const abscondedCount = scopedCandidates.filter((c) => c.status === "ABSCONDED").length;
+  const achievedCount = joinedCount;
+  const pendingBillingCount = Math.max(0, joinedCount - billedCount);
   const vendorSourcing = scopedCandidates.filter((c) => c.sourceType === "VENDOR").length;
 
   // Canonical Sourcing Channels distribution: always display all 5 required channels
@@ -160,35 +170,51 @@ export default async function ManagerDashboardPage({
     .filter(([label, count]) => CORE_CHANNELS.includes(label) || count > 0)
     .map(([label, count]) => ({ label, count }));
 
-  const latestTargetMap = new Map<string, number>();
+  const latestTargetMap = new Map<string, { sourcingTarget: number; targetDate: string }>();
   for (const t of targets) {
     if (!latestTargetMap.has(t.teamMemberId)) {
-      latestTargetMap.set(t.teamMemberId, t.sourcingTarget);
+      latestTargetMap.set(t.teamMemberId, {
+        sourcingTarget: t.sourcingTarget,
+        targetDate: t.targetDate,
+      });
     }
   }
 
   const memberRows = members.map((m) => {
     const mCands = candidates.filter((c) => c.recruiterId === m.id);
+    const mSubmitted = mCands.filter((c) =>
+      candidateMatchesLifecycleStage(c, "TO_BE_INTERVIEWED")
+    ).length;
     const mIvs = interviews.filter((i) => i.scheduledById === m.id).length;
     const mSelected = mCands.filter(
       (c) =>
         ["TO_BE_JOINED", "SELECTED", "OFFERED", "JOINED", "BILLED"].includes(c.status) ||
         ["TO_BE_JOINED", "JOINED", "BILLED"].includes(c.lifecycleStage)
     ).length;
-    const mJoined = mCands.filter((c) => ["JOINED", "BILLED"].includes(c.status)).length;
-    const target = latestTargetMap.get(m.id) ?? 10;
-    const achievementPct = target > 0 ? Math.round((mCands.length / target) * 1000) / 10 : 0;
+    const mOffered = mCands.filter((c) => c.status === "OFFERED").length;
+    const mJoined = mCands.filter((c) => candidateMatchesLifecycleStage(c, "JOINED")).length;
+    const mAchieved = mJoined;
+    const mBilled = mCands.filter((c) => candidateMatchesLifecycleStage(c, "BILLED")).length;
+    const latestTarget = latestTargetMap.get(m.id);
+    const monthlyBase = latestTarget?.sourcingTarget ?? 60;
+    const target = scaleMonthlyTarget(monthlyBase, startDate, endDate, activePreset);
+    const achievementPct = target > 0 ? Math.round((mAchieved / target) * 1000) / 10 : 0;
 
     return {
       id: m.id,
       name: m.user.fullName,
       employeeCode: m.employeeCode,
       isActive: m.isActive && m.user.isActive,
+      submitted: mSubmitted,
+      offered: mOffered,
+      billed: mBilled,
       joined: mJoined,
       selected: mSelected,
       cvsSourced: mCands.length,
       interviews: mIvs,
       target,
+      monthlyTarget: monthlyBase,
+      targetDate: latestTarget?.targetDate || null,
       achievementPct,
       isSelectedFilter: selectedMemberId === m.id,
     };
@@ -225,13 +251,20 @@ export default async function ManagerDashboardPage({
       }}
       recruitingOverview={{
         activeJobs: openJobs.length,
+        closedJobs: closedJobsCount,
         totalOpenings: totalRequirement,
         toBeInterviewed: toBeInterviewedCount,
         interviewsScheduled: interviewsCount,
         interviewsAttended: interviewedCount,
         selected: selectedCount,
         joined: joinedCount,
+        achieved: achievedCount,
         billed: billedCount,
+        slaOverdue: slaOverdueCount,
+        submitted: submittedCount,
+        offered: offeredCount,
+        absconded: abscondedCount,
+        pendingBilling: pendingBillingCount,
       }}
       sourcingChannelsOverview={{
         totalSourced: cvsSourced,

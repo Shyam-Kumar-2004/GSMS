@@ -51,6 +51,8 @@ export default async function VendorsCollegesPage({
       vendors={vendors.map((v) => ({
         id: v.id,
         name: v.name,
+        vendorType: v.vendorType || "STAFFING_AGENCY",
+        typeDetailsJson: v.typeDetailsJson || "{}",
         contactPerson: v.contactPerson,
         phone: v.phone,
         email: v.email,
@@ -62,6 +64,7 @@ export default async function VendorsCollegesPage({
         approvalStatus: v.approvalStatus,
         rejectionRemarks: v.rejectionRemarks,
         attachmentOriginalName: v.attachmentOriginalName,
+        attachmentMimeType: v.attachmentMimeType || null,
         submittedBy: v.submittedBy?.fullName || "",
         reviewedBy: v.reviewedBy?.fullName || "",
         candidatesCount: v._count.candidates,

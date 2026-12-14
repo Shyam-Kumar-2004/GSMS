@@ -38,6 +38,7 @@ export async function PATCH(
     if (parsed.data.isActive !== undefined) updateData.isActive = parsed.data.isActive;
     if (parsed.data.password && parsed.data.password.length >= 8) {
       updateData.passwordHash = await hashPassword(parsed.data.password);
+      updateData.mustResetPassword = true;
     }
 
     const updated = await prisma.$transaction(async (tx) => {

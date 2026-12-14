@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/prisma";
 import { logAudit, requireApiUser, resolveEffectiveManagerId } from "@/lib/auth";
 import { targetAssignSchema } from "@/lib/validators";
@@ -72,6 +73,13 @@ export async function POST(request: Request) {
       },
       ipAddress: request.headers.get("x-forwarded-for"),
     });
+
+    revalidatePath("/manager");
+    revalidatePath("/manager/performance");
+    revalidatePath("/recruiter");
+    revalidatePath("/recruiter/target-monitor");
+    revalidatePath("/business-head");
+    revalidatePath("/business-head/analytics", "layout");
 
     return NextResponse.json({ target });
   } catch (err) {

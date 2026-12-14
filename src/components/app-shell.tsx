@@ -10,7 +10,6 @@ import {
   BookUser,
   Briefcase,
   Building2,
-  CalendarDays,
   Camera,
   CheckCheck,
   ChevronLeft,
@@ -18,7 +17,6 @@ import {
   ClipboardCheck,
   Clock,
   FileText,
-  GitCompare,
   Handshake,
   LayoutDashboard,
   Loader2,
@@ -40,7 +38,6 @@ import type { SessionUser, UserRole } from "@/lib/auth";
 import { cn, ROLE_LABELS } from "@/lib/utils";
 import { StancoLogo } from "./stanco-logo";
 import { useTheme } from "./providers";
-import { ProfilePhotoAdjusterModal } from "./profile-photo-adjuster-modal";
 
 interface NavItem {
   label: string;
@@ -64,28 +61,28 @@ function getNavForRole(role: UserRole): NavItem[] {
     case "SUPER_ADMIN":
       return [
         {
-          label: "Governance & Audit Console",
+          label: "Audit Console",
           subtitle: "System logs & oversight",
           href: "/admin",
           icon: LayoutDashboard,
           group: "Governance",
         },
         {
-          label: "Users & Manager Assignment",
-          subtitle: "Logins, roles & hierarchy",
+          label: "Workforce",
+          subtitle: "Users, roles & reporting lines",
           href: "/admin/users",
           icon: UserCog,
           group: "Governance",
         },
         {
-          label: "Access & Permissions",
+          label: "Access Control",
           subtitle: "RBAC & page permissions",
           href: "/admin/permissions",
           icon: ShieldCheck,
           group: "Governance",
         },
         {
-          label: "Reporting Configuration",
+          label: "Report Config",
           subtitle: "Cutoffs & SLA rules",
           href: "/admin/reporting-config",
           icon: Clock,
@@ -102,60 +99,18 @@ function getNavForRole(role: UserRole): NavItem[] {
           group: "Overview",
         },
         {
-          label: "Daily Report",
-          subtitle: "Submissions & approvals",
+          label: "Daily Reports",
+          subtitle: "EOD submissions & files",
           href: "/reports",
           icon: ClipboardCheck,
           group: "Overview",
         },
         {
-          label: "Staffing Performance",
-          subtitle: "Org-wide funnel & trends",
-          href: "/business-head/analytics",
-          icon: BarChart3,
-          group: "Analytics",
-        },
-        {
-          label: "Client Performance",
-          subtitle: "Fill rate & client mix",
-          href: "/business-head/analytics/clients",
-          icon: Building2,
-          group: "Analytics",
-        },
-        {
-          label: "Recruiter Performance",
-          subtitle: "Team productivity & rank",
-          href: "/business-head/analytics/recruiters",
-          icon: Users,
-          group: "Analytics",
-        },
-        {
           label: "Target Monitor",
-          subtitle: "Individual daily drilldown",
-          href: "/business-head/analytics/monitor",
+          subtitle: "Recruiter quota & progress",
+          href: "/manager/performance",
           icon: TrendingUp,
-          group: "Analytics",
-        },
-        {
-          label: "Joining Reports",
-          subtitle: "Onboarding & DOJ tracker",
-          href: "/business-head/analytics/daily-joining",
-          icon: CalendarDays,
-          group: "Analytics",
-        },
-        {
-          label: "Target Achievement",
-          subtitle: "Quota attainment & gap",
-          href: "/business-head/analytics/targets",
-          icon: Target,
-          group: "Analytics",
-        },
-        {
-          label: "Performance Comparison",
-          subtitle: "Cross-entity benchmarks",
-          href: "/business-head/analytics/comparison",
-          icon: GitCompare,
-          group: "Analytics",
+          group: "Overview",
         },
       ];
     case "MANAGER":
@@ -165,46 +120,46 @@ function getNavForRole(role: UserRole): NavItem[] {
           subtitle: "Team KPIs & lifecycle",
           href: "/manager",
           icon: LayoutDashboard,
-          group: "Operations",
+          group: "Overview",
         },
         {
-          label: "Daily Report",
-          subtitle: "Review & verify reports",
+          label: "Daily Reports",
+          subtitle: "Review & verify EOD reports",
           href: "/reports",
           icon: ClipboardCheck,
-          group: "Operations",
+          group: "Overview",
         },
         {
           label: "Target Monitor",
-          subtitle: "Targets & leaderboards",
+          subtitle: "Quotas & leaderboards",
           href: "/manager/performance",
           icon: BarChart3,
-          group: "Operations",
+          group: "Overview",
         },
         {
-          label: "Candidate Sourcing",
-          subtitle: "Add & update candidates",
+          label: "My Pipeline",
+          subtitle: "Sourced candidates & intake",
           href: "/manager/sourcing",
-          icon: UserPlus,
+          icon: Users,
           group: "Talent Pool",
         },
         {
-          label: "Candidate Directory",
-          subtitle: "Centralized talent records",
+          label: "Talent Directory",
+          subtitle: "Centralized candidate database",
           href: "/candidates",
           icon: FileText,
           group: "Talent Pool",
         },
         {
-          label: "Clients & Requirements",
-          subtitle: "Clients, JDs & allocation",
+          label: "Client Mandates",
+          subtitle: "Mandates, JDs & allocations",
           href: "/clients",
           icon: Building2,
           group: "Portfolio",
         },
         {
-          label: "Vendors & Colleges",
-          subtitle: "Partners & onboarding",
+          label: "Vendors",
+          subtitle: "Vendor management & empanelment",
           href: "/vendors-colleges",
           icon: Handshake,
           group: "Portfolio",
@@ -214,45 +169,45 @@ function getNavForRole(role: UserRole): NavItem[] {
     default:
       return [
         {
-          label: "Sourcing & Reports",
-          subtitle: "Daily entry & submission",
+          label: "Dashboard",
+          subtitle: "KPIs, targets & EOD reports",
           href: "/recruiter",
           icon: ClipboardCheck,
-          group: "Daily Work",
-        },
-        {
-          label: "My Candidates",
-          subtitle: "Your candidate pipeline",
-          href: "/recruiter/candidates",
-          icon: Users,
-          group: "Daily Work",
+          group: "Overview",
         },
         {
           label: "Target Monitor",
           subtitle: "Quota & daily breakdown",
           href: "/recruiter/target-monitor",
           icon: Target,
-          group: "Daily Work",
+          group: "Overview",
         },
         {
-          label: "Candidate Directory",
-          subtitle: "Organization talent pool",
+          label: "My Pipeline",
+          subtitle: "Sourced candidates & status",
+          href: "/recruiter/candidates",
+          icon: Users,
+          group: "Talent Pool",
+        },
+        {
+          label: "Talent Directory",
+          subtitle: "Organization candidate pool",
           href: "/candidates",
           icon: FileText,
           group: "Talent Pool",
         },
         {
-          label: "Vendors & Colleges",
-          subtitle: "Vendors & campus drives",
-          href: "/vendors-colleges",
-          icon: Handshake,
-          group: "Talent Pool",
-        },
-        {
-          label: "Assigned Clients",
+          label: "Assigned Mandates",
           subtitle: "Your active client accounts",
           href: "/clients",
           icon: Building2,
+          group: "Portfolio",
+        },
+        {
+          label: "Vendors",
+          subtitle: "Vendor management & onboarding",
+          href: "/vendors-colleges",
+          icon: Handshake,
           group: "Portfolio",
         },
       ];
@@ -284,15 +239,16 @@ export function AppShell({
   const [profileOpen, setProfileOpen] = useState(false);
   const [profileLoading, setProfileLoading] = useState(false);
   const [profileSaving, setProfileSaving] = useState(false);
-  const [avatarUrl, setAvatarUrl] = useState(`/api/profile/avatar?t=init`);
+  const [avatarUrl] = useState(`/api/profile/avatar?t=init`);
   const [avatarFailed, setAvatarFailed] = useState(false);
-  const [uploadingAvatar, setUploadingAvatar] = useState(false);
-  const [pendingAvatarFile, setPendingAvatarFile] = useState<File | null>(null);
   const [profileForm, setProfileForm] = useState({
     fullName: user.fullName,
     email: user.email,
     phone: "",
     department: "",
+    workLocation: "",
+    teamName: "",
+    reportingManager: "",
     employeeCode: "",
     designation: "",
     currentPassword: "",
@@ -311,7 +267,10 @@ export function AppShell({
           fullName: data.profile.fullName || user.fullName,
           email: data.profile.email || user.email,
           phone: data.profile.phone || "",
-          department: data.profile.department || "",
+          department: data.profile.department || "General Staffing",
+          workLocation: data.profile.workLocation || "Chennai, India",
+          teamName: data.profile.teamName || "",
+          reportingManager: data.profile.reportingManager || "",
           employeeCode: data.profile.employeeCode || "",
           designation: data.profile.designation || "",
           currentPassword: "",
@@ -353,28 +312,6 @@ export function AppShell({
       toast.error("Network error updating profile.");
     } finally {
       setProfileSaving(false);
-    }
-  }
-
-  async function handleProfileAvatarUpload(file: File | null) {
-    if (!file) return;
-    setUploadingAvatar(true);
-    try {
-      const fd = new FormData();
-      fd.append("avatar", file);
-      const res = await fetch("/api/profile/avatar", { method: "POST", body: fd });
-      const data = await res.json();
-      if (!res.ok) {
-        toast.error(data.error || "Could not upload profile photo.");
-      } else {
-        setAvatarFailed(false);
-        setAvatarUrl(data.url || `/api/profile/avatar?t=${Date.now()}`);
-        toast.success("Profile photo updated.");
-      }
-    } catch {
-      toast.error("Network error uploading profile photo.");
-    } finally {
-      setUploadingAvatar(false);
     }
   }
 
@@ -858,12 +795,9 @@ export function AppShell({
               </div>
             ) : (
               <form onSubmit={handleSaveProfile} className="p-5 space-y-4 text-xs">
-                {/* Profile Header with Uploadable Photo */}
-                <div className="flex items-center gap-4 pb-3 border-b border-border">
-                  <label
-                    className="relative w-14 h-14 rounded-2xl bg-[#FFCB05] text-[#102840] font-extrabold text-lg flex items-center justify-center shadow overflow-hidden cursor-pointer group shrink-0"
-                    title="Click to upload / change profile photo"
-                  >
+                {/* Profile Header: Left Read-Only Image + Right Left-Aligned Details */}
+                <div className="flex items-start gap-4 pb-3 border-b border-border text-left">
+                  <div className="relative w-20 h-20 rounded-2xl bg-[#FFCB05] text-[#102840] font-extrabold text-2xl flex items-center justify-center shadow overflow-hidden shrink-0 border-2 border-[#FFCB05]">
                     {!avatarFailed ? (
                       // eslint-disable-next-line @next/next/no-img-element
                       <img
@@ -875,40 +809,47 @@ export function AppShell({
                     ) : (
                       <span>{displayName.slice(0, 1).toUpperCase()}</span>
                     )}
-                    <span className="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
-                      {uploadingAvatar ? (
-                        <Loader2 className="w-4 h-4 text-white animate-spin" />
-                      ) : (
-                        <Camera className="w-4 h-4 text-white" />
-                      )}
-                    </span>
-                    <input
-                      type="file"
-                      accept=".png,.jpg,.jpeg,.webp"
-                      className="hidden"
-                      disabled={uploadingAvatar}
-                      onChange={(e) => {
-                        const f = e.target.files?.[0] || null;
-                        if (f) setPendingAvatarFile(f);
-                        e.target.value = "";
-                      }}
-                    />
-                  </label>
-                  <div className="min-w-0 flex-1">
+                  </div>
+                  <div className="min-w-0 flex-1 text-left space-y-1">
                     <div className="text-sm font-extrabold text-foreground break-words">
                       {profileForm.fullName}
                     </div>
                     <div className="text-[11px] font-semibold text-[#9A7800] dark:text-[#FFCB05]">
                       {ROLE_LABELS[user.role]} &middot; {user.organizationName}
                     </div>
-                    <div className="text-[11px] text-muted-foreground mt-0.5 flex flex-wrap gap-2">
-                      <span>{profileForm.email}</span>
-                      {profileForm.employeeCode && (
-                        <span className="font-mono font-semibold text-foreground">
-                          ({profileForm.employeeCode})
-                        </span>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1 text-[11px] text-muted-foreground pt-1">
+                      <div>
+                        <span className="font-semibold text-foreground">Email:</span>{" "}
+                        {profileForm.email}
+                      </div>
+                      {profileForm.phone && (
+                        <div>
+                          <span className="font-semibold text-foreground">Phone:</span>{" "}
+                          {profileForm.phone}
+                        </div>
                       )}
-                      {profileForm.department && <span>• {profileForm.department}</span>}
+                      {profileForm.employeeCode && (
+                        <div>
+                          <span className="font-semibold text-foreground">Employee ID:</span>{" "}
+                          <span className="font-mono">{profileForm.employeeCode}</span>
+                        </div>
+                      )}
+                      <div>
+                        <span className="font-semibold text-foreground">Department:</span>{" "}
+                        {profileForm.department || "General Staffing"}
+                      </div>
+                      <div>
+                        <span className="font-semibold text-foreground">Work Location:</span>{" "}
+                        {profileForm.workLocation || "Chennai, India"}
+                      </div>
+                      {(profileForm.reportingManager || profileForm.teamName) && (
+                        <div>
+                          <span className="font-semibold text-foreground">Team / Manager:</span>{" "}
+                          {[profileForm.teamName, profileForm.reportingManager]
+                            .filter(Boolean)
+                            .join(" · ")}
+                        </div>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -980,21 +921,31 @@ export function AppShell({
                   </div>
                 </div>
 
-                <div className="flex justify-end gap-2 pt-2 border-t border-border">
-                  <button
-                    type="button"
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-border">
+                  <Link
+                    href="/first-login-setup"
                     onClick={() => setProfileOpen(false)}
-                    className="px-3.5 py-2 text-xs font-semibold rounded-xl border border-border hover:bg-muted cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-xl border border-[#FFCB05] text-[#102840] dark:text-[#FFCB05] hover:bg-[#FFCB05]/15 cursor-pointer"
                   >
-                    Cancel
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={profileSaving}
-                    className="px-4 py-2 text-xs font-bold rounded-xl bg-[#102840] text-white hover:opacity-90 disabled:opacity-50 cursor-pointer"
-                  >
-                    {profileSaving ? "Saving..." : "Save Changes"}
-                  </button>
+                    <ShieldCheck className="w-3.5 h-3.5" />
+                    Authenticator (2FA) Setup
+                  </Link>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setProfileOpen(false)}
+                      className="px-3.5 py-2 text-xs font-semibold rounded-xl border border-border hover:bg-muted cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={profileSaving}
+                      className="px-4 py-2 text-xs font-bold rounded-xl bg-[#102840] text-white hover:opacity-90 disabled:opacity-50 cursor-pointer"
+                    >
+                      {profileSaving ? "Saving..." : "Save Changes"}
+                    </button>
+                  </div>
                 </div>
               </form>
             )}
@@ -1002,15 +953,6 @@ export function AppShell({
         </div>
       )}
 
-      <ProfilePhotoAdjusterModal
-        file={pendingAvatarFile}
-        uploading={uploadingAvatar}
-        onCancel={() => setPendingAvatarFile(null)}
-        onSave={async (adjusted) => {
-          await handleProfileAvatarUpload(adjusted);
-          setPendingAvatarFile(null);
-        }}
-      />
     </div>
   );
 }

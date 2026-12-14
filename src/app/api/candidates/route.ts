@@ -7,7 +7,7 @@ import { getTodayIso } from "@/lib/utils";
 import { evaluateVendorInvoiceability } from "@/lib/invoiceable";
 import { ACTIVE_LOCKED_STAGES, getCandidateHighestLifecycleStage } from "@/lib/lifecycle";
 import { evaluateInternalReferral } from "@/lib/referrals";
-import { computeRecruiterDailyMetrics } from "@/lib/auto-finalize-reports";
+import { syncDailyReportForRecruiter } from "@/lib/auto-finalize-reports";
 
 export async function GET(request: Request) {
   const auth = await requireApiUser(["SUPER_ADMIN", "BUSINESS_HEAD", "MANAGER", "RECRUITER"]);
@@ -527,55 +527,14 @@ export async function POST(request: Request) {
       ipAddress: request.headers.get("x-forwarded-for"),
     });
 
-    // Auto-save recruiter's daily report draft so entries survive refreshes & auto-submit at EOD
+    // Dynamically attach & sync recruiter's daily report when a candidate is added
     if (user.role === "RECRUITER" && user.recruiterId && user.recruiterManagerId && candidate) {
-      try {
-        const existingDraft = await prisma.dailyReport.findUnique({
-          where: {
-            recruiterId_reportDate: {
-              recruiterId: user.recruiterId,
-              reportDate: candidate.sourcingDate,
-            },
-          },
-          select: { id: true, status: true, isLocked: true, remarks: true },
-        });
-        if (!existingDraft || (!existingDraft.isLocked && existingDraft.status === "DRAFT")) {
-          const metrics = await computeRecruiterDailyMetrics(
-            user.organizationId,
-            user.recruiterId,
-            candidate.sourcingDate
-          );
-          await prisma.dailyReport.upsert({
-            where: {
-              recruiterId_reportDate: {
-                recruiterId: user.recruiterId,
-                reportDate: candidate.sourcingDate,
-              },
-            },
-            update: {
-              ...metrics,
-              status: "DRAFT",
-              remarks:
-                existingDraft?.remarks ||
-                "Auto-saved to today's daily draft (auto-submits at end of day).",
-            },
-            create: {
-              organizationId: user.organizationId,
-              reportDate: candidate.sourcingDate,
-              recruiterId: user.recruiterId,
-              managerId: user.recruiterManagerId,
-              ...metrics,
-              status: "DRAFT",
-              cutoffStatus: "ON_TIME",
-              isLocked: false,
-              submittedAt: null,
-              remarks: "Auto-saved to today's daily draft (auto-submits at end of day).",
-            },
-          });
-        }
-      } catch (draftErr) {
-        console.error("Auto-save daily draft error:", draftErr);
-      }
+      await syncDailyReportForRecruiter(
+        user.organizationId,
+        user.recruiterId,
+        user.recruiterManagerId,
+        candidate.sourcingDate
+      );
     }
 
     return NextResponse.json(

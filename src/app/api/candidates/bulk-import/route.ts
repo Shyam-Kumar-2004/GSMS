@@ -1,3 +1,4 @@
+import { syncDailyReportForRecruiter } from "@/lib/auto-finalize-reports";
 import { NextResponse } from "next/server";
 import path from "path";
 import { prisma } from "@/lib/prisma";
@@ -40,44 +41,73 @@ const SOURCE_MAP: Record<string, string> = {
 
 const STATUS_MAP: Record<string, string> = {
   sourced: "SOURCED",
-  "to be interviewed": "TO_BE_INTERVIEWED",
-  to_be_interviewed: "TO_BE_INTERVIEWED",
-  "interview scheduled": "INTERVIEW_SCHEDULED",
-  interview_scheduled: "INTERVIEW_SCHEDULED",
-  "2nd round interview": "SECOND_ROUND_INTERVIEW",
-  second_round_interview: "SECOND_ROUND_INTERVIEW",
+  contacted: "SOURCED",
+  screening: "SOURCED",
+  new: "SOURCED",
+  submitted: "SUBMITTED",
+  shortlisted: "SUBMITTED",
+  "to be interviewed": "SUBMITTED",
+  to_be_interviewed: "SUBMITTED",
+  "interview scheduled": "SUBMITTED",
+  interview_scheduled: "SUBMITTED",
+  "2nd round interview": "INTERVIEWED",
+  second_round_interview: "INTERVIEWED",
+  "interview completed": "INTERVIEWED",
+  interviewed: "INTERVIEWED",
+  "to be joined": "SELECTED",
+  to_be_joined: "SELECTED",
+  selected: "SELECTED",
+  "documents pending": "SELECTED",
+  offered: "OFFERED",
+  "offer released": "OFFERED",
+  joined: "JOINED",
+  billed: "BILLED",
   postponed: "POSTPONED",
   "not interested": "NOT_INTERESTED",
   "not interrsted": "NOT_INTERESTED",
   not_interested: "NOT_INTERESTED",
-  interviewed: "INTERVIEWED",
-  "to be joined": "TO_BE_JOINED",
-  to_be_joined: "TO_BE_JOINED",
-  selected: "TO_BE_JOINED",
-  offered: "TO_BE_JOINED",
-  joined: "JOINED",
-  billed: "BILLED",
   rejected: "REJECTED",
   "on hold": "ON_HOLD",
   hold: "ON_HOLD",
   on_hold: "ON_HOLD",
+  "no response": "ON_HOLD",
+  absconded: "ABSCONDED",
+  "backed out": "ABSCONDED",
+  backed_out: "ABSCONDED",
+  "drop out": "ABSCONDED",
+  dropout: "ABSCONDED",
 };
 
 function mapFinalStatusTextToStatus(raw: string): string | null {
   const s = raw.trim().toLowerCase();
   if (!s) return null;
   if (STATUS_MAP[s]) return STATUS_MAP[s];
-  if (s.includes("not inter")) return "NOT_INTERESTED";
+  if (s.includes("abscond") || s.includes("back out") || s.includes("backed out") || s.includes("drop")) {
+    return "ABSCONDED";
+  }
+  if (s.includes("not inter") || s.includes("declin")) return "NOT_INTERESTED";
   if (s.includes("reject")) return "REJECTED";
-  if (s.includes("hold")) return "ON_HOLD";
+  if (s.includes("hold") || s.includes("no response")) return "ON_HOLD";
   if (s.includes("postpon")) return "POSTPONED";
-  if (s.includes("2nd") || s.includes("second")) return "SECOND_ROUND_INTERVIEW";
   if (s.includes("bill")) return "BILLED";
-  if (s.includes("to be join") || s.includes("select") || s.includes("offer")) return "TO_BE_JOINED";
-  if (s.includes("join")) return "JOINED";
-  if (s.includes("to be interview") || s.includes("schedul")) return "TO_BE_INTERVIEWED";
+  if (s.includes("join") && !s.includes("to be join")) return "JOINED";
+  if (s.includes("offer")) return "OFFERED";
+  if (s.includes("to be join") || s.includes("select") || s.includes("document")) return "SELECTED";
+  if (s.includes("2nd") || s.includes("second") || s.includes("interview completed")) return "INTERVIEWED";
+  if (s.includes("submit") || s.includes("shortlist") || s.includes("to be interview") || s.includes("schedul")) {
+    return "SUBMITTED";
+  }
   if (s.includes("interview")) return "INTERVIEWED";
+  if (s.includes("sourc") || s.includes("contact") || s.includes("screen")) return "SOURCED";
   return null;
+}
+
+function pickCol(values: Record<string, string>, aliases: string[]): string {
+  for (const alias of aliases) {
+    const val = values[alias];
+    if (val !== undefined && val.trim() !== "") return val.trim();
+  }
+  return "";
 }
 
 const ALLOWED_EXTS = new Set([".pdf", ".doc", ".docx", ".png", ".jpg", ".jpeg"]);
@@ -99,7 +129,7 @@ export async function POST(request: Request) {
     const zipFile = formData.get("attachmentsZip"); // OPTIONAL
     const targetRecruiterIdInput = String(formData.get("recruiterId") || "").trim();
     const defaultClientId = String(formData.get("defaultClientId") || "").trim();
-    const defaultSourceType = String(formData.get("defaultSourceType") || "FIELD_SOURCING").trim();
+    const defaultSourceType = String(formData.get("defaultSourceType") || "").trim();
     const defaultSourceDetail = String(formData.get("defaultSourceDetail") || "").trim();
 
     if (!(excelFile instanceof File) || excelFile.size === 0) {
@@ -183,8 +213,9 @@ export async function POST(request: Request) {
         organizationId: user.organizationId,
         id: { in: assignedIds.length > 0 ? assignedIds : ["__none__"] },
       };
-    } else if (user.role === "MANAGER" && user.managerId) {
-      clientWhere.managerId = user.managerId;
+    } else {
+      // Managers and Business Heads work across all organization clients by default
+      clientWhere = { organizationId: user.organizationId };
     }
 
     const [clients, jobs, vendors, existingCandidates] = await Promise.all([
@@ -233,7 +264,24 @@ export async function POST(request: Request) {
     const defaultClient = defaultClientId ? clientById.get(defaultClientId) || null : null;
 
     const excelBuf = Buffer.from(await excelFile.arrayBuffer());
-    const rawRows = await readWorksheetRows(excelBuf);
+    const rawRowsAll = await readWorksheetRows(excelBuf);
+    // Ignore merged footer / note / legend rows (e.g., "Sample data only | 20 fictional candidates...")
+    const rawRows = rawRowsAll.filter(({ values }) => {
+      const nameVal = pickCol(values, ["candidate name", "name", "full name", "candidate"]);
+      const mobileVal = pickCol(values, ["mobile number", "mobile", "phone", "phone number", "contact number"]);
+      if (nameVal || mobileVal) return true;
+      const nonEmpty = Object.values(values).map((v) => v.trim()).filter(Boolean);
+      const joinedText = nonEmpty.join(" ").toLowerCase();
+      if (
+        joinedText.includes("sample data") ||
+        joinedText.includes("recruitment status is editable") ||
+        joinedText.startsWith("note:") ||
+        joinedText.startsWith("total")
+      ) {
+        return false;
+      }
+      return true;
+    });
     if (rawRows.length === 0) {
       return NextResponse.json(
         { error: "The uploaded Excel workbook contains no data rows." },
@@ -244,39 +292,49 @@ export async function POST(request: Request) {
     const today = getTodayIso();
 
     const parsedRows = rawRows.map(({ rowNumber, values }) => {
-      // Support BOTH the exact uploaded Bulk Entries template headers AND extended headers
-      const fullName = (values["name"] || values["candidate name"] || "").trim();
-      const rawMobile = values["mobile number"] || values["mobile"] || "";
+      // Extract only needed columns via flexible aliases; any extra unmapped columns (S No, Industry, etc.) are ignored
+      const fullName = pickCol(values, ["candidate name", "name", "full name", "candidate"]);
+      const rawMobile = pickCol(values, ["mobile number", "mobile", "phone", "phone number", "contact number", "contact"]);
       const mobile = cleanPhone(rawMobile);
-      const alternateMobile = cleanPhone(values["alternate mobile"] || "");
-      const email = (values["email"] || values["email id"] || "").trim();
-      const genderRaw = (values["gender"] || "").trim();
-      const ageRaw = (values["age"] || "").trim();
-      const qualification = (values["qualification"] || "").trim();
-      const department = (values["department"] || "").trim();
-      const address = (values["address"] || "").trim();
-      const jobCodeRaw = (values["job code"] || "").trim();
-      const clientNameRaw = (values["client name"] || "").trim();
-      const workLocation = (values["work location"] || "").trim();
-      const expRaw = (values["experience years"] || values["experience"] || "0").trim();
-      const sourceRaw = (values["source type"] || values["recruitment source"] || "").trim();
-      const sourceDetailRaw = (values["source details"] || values["source detail"] || "").trim();
-      const vendorNameRaw = (values["vendor name"] || "").trim();
-      const statusRaw = (values["current status"] || values["status"] || "").trim();
-      const finalStatusRaw = (values["final status"] || "").trim();
-      const sourcingDateRaw = (
-        values["sourcing date (yyyy-mm-dd)"] ||
-        values["sourcing date"] ||
-        ""
-      ).trim();
-      const joinedDateRaw = (
-        values["date of joining"] ||
-        values["joining date (yyyy-mm-dd)"] ||
-        values["joining date"] ||
-        ""
-      ).trim();
-      const remarks = (values["remarks"] || "").trim();
-      const attachmentFilename = (values["attachment filename"] || "").trim();
+      const alternateMobile = cleanPhone(
+        pickCol(values, ["alternate mobile", "alt mobile", "alternate phone", "secondary mobile"])
+      );
+      const email = pickCol(values, ["email", "email id", "mail", "mail id", "email address"]);
+      const genderRaw = pickCol(values, ["gender", "sex"]);
+      const ageRaw = pickCol(values, ["age"]);
+      const qualification = pickCol(values, ["qualification", "education", "degree"]);
+      const department = pickCol(values, ["department", "dept", "trade", "stream"]);
+      const address = pickCol(values, ["candidate address", "address", "location", "city", "native place"]);
+      const jobCodeRaw = pickCol(values, ["job code", "req code", "requisition code"]);
+      const clientNameRaw = pickCol(values, ["client name", "client", "company", "company name"]);
+      const workLocation = pickCol(values, ["work location", "client location", "job location", "posting location"]);
+      const expRaw = pickCol(values, ["experience years", "experience", "exp", "total experience"]) || "0";
+      const sourceRaw = pickCol(values, ["source type", "recruitment source", "source", "channel"]);
+      const sourceDetailRaw = pickCol(values, ["source details", "source detail", "sub source"]);
+      const vendorNameRaw = pickCol(values, ["vendor name", "vendor", "partner name"]);
+      const statusRaw = pickCol(values, ["recruitment status", "current status", "status", "stage"]);
+      const finalStatusRaw = pickCol(values, ["final status", "disposition"]);
+      const sourcingDateRaw = pickCol(values, [
+        "sourcing date (yyyy-mm-dd)",
+        "sourcing date",
+        "sourced date",
+        "date",
+      ]);
+      const joinedDateRaw = pickCol(values, [
+        "date of joining",
+        "joining date (yyyy-mm-dd)",
+        "joining date",
+        "doj",
+        "expected doj",
+      ]);
+      const remarks = pickCol(values, ["remarks", "notes", "comment", "comments"]);
+      const attachmentFilename = pickCol(values, [
+        "attachment filename",
+        "cv filename",
+        "resume filename",
+        "cv",
+        "resume",
+      ]);
 
       const errors: string[] = [];
       if (fullName.startsWith("[EXAMPLE]")) {
@@ -339,7 +397,8 @@ export async function POST(request: Request) {
           clients.find(
             (c) =>
               c.name.toLowerCase().includes(clientLower) ||
-              clientLower.includes(c.name.toLowerCase())
+              clientLower.includes(c.name.toLowerCase()) ||
+              (clientLower === "jm fritech" && c.name.toLowerCase().includes("jm frictech"))
           ) ||
           null;
         if (!resolvedClient && defaultClient) {
@@ -356,7 +415,7 @@ export async function POST(request: Request) {
       }
 
       // Parse Source Type & Source Detail
-      let sourceType = defaultSourceType || "FIELD_SOURCING";
+      let sourceType = defaultSourceType || "OTHER";
       let sourceDetail = defaultSourceDetail || "";
       if (sourceRaw) {
         const mapped = SOURCE_MAP[sourceRaw.toLowerCase()];
@@ -383,9 +442,16 @@ export async function POST(request: Request) {
       const mappedFromFinal = mapFinalStatusTextToStatus(finalStatusRaw);
 
       if (statusRaw) {
-        const mappedStatus = STATUS_MAP[statusRaw.toLowerCase()];
-        if (mappedStatus) status = mappedStatus;
-        else errors.push(`Invalid Status '${statusRaw}'.`);
+        const mappedStatus =
+          STATUS_MAP[statusRaw.toLowerCase()] || mapFinalStatusTextToStatus(statusRaw);
+        if (mappedStatus) {
+          status = mappedStatus;
+          if (!finalStatus && statusRaw.toLowerCase() !== mappedStatus.toLowerCase().replace(/_/g, " ")) {
+            finalStatus = statusRaw;
+          }
+        } else {
+          errors.push(`Invalid Status '${statusRaw}'.`);
+        }
       } else if (mappedFromFinal) {
         status = mappedFromFinal;
       } else if (clientLower.includes("not inter") || dojLower.includes("not inter")) {
@@ -768,6 +834,24 @@ export async function POST(request: Request) {
       },
       ipAddress: request.headers.get("x-forwarded-for"),
     });
+
+    if (user.role === "RECRUITER" && user.recruiterId && user.recruiterManagerId && importedCount > 0) {
+      await syncDailyReportForRecruiter(
+        user.organizationId,
+        user.recruiterId,
+        user.recruiterManagerId,
+        getTodayIso()
+      );
+    }
+
+    if (user.role === "RECRUITER" && user.recruiterId && user.recruiterManagerId && importedCount > 0) {
+      await syncDailyReportForRecruiter(
+        user.organizationId,
+        user.recruiterId,
+        user.recruiterManagerId,
+        getTodayIso()
+      );
+    }
 
     return NextResponse.json({
       batchId: batch.id,

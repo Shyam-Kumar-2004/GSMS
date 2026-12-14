@@ -26,14 +26,31 @@ export async function GET() {
       role: true,
       createdAt: true,
       organization: { select: { name: true } },
-      managerProfile: { select: { department: true } },
-      recruiterProfile: { select: { employeeCode: true } },
+      managerProfile: { select: { department: true, employeeCode: true } },
+      recruiterProfile: {
+        select: {
+          employeeCode: true,
+          team: { select: { name: true } },
+          manager: { select: { department: true, user: { select: { fullName: true } } } },
+        },
+      },
     },
   });
 
   if (!record) {
     return NextResponse.json({ error: "User profile not found." }, { status: 404 });
   }
+
+  const department =
+    record.managerProfile?.department ||
+    record.recruiterProfile?.manager?.department ||
+    "General Staffing";
+  const employeeCode =
+    record.recruiterProfile?.employeeCode ||
+    record.managerProfile?.employeeCode ||
+    "";
+  const teamName = record.recruiterProfile?.team?.name || record.organization.name;
+  const reportingManager = record.recruiterProfile?.manager?.user?.fullName || "";
 
   return NextResponse.json({
     profile: {
@@ -43,8 +60,11 @@ export async function GET() {
       phone: record.phone || "",
       role: record.role,
       organizationName: record.organization.name,
-      department: record.managerProfile?.department || "",
-      employeeCode: record.recruiterProfile?.employeeCode || "",
+      department,
+      workLocation: "Chennai, India",
+      teamName,
+      reportingManager,
+      employeeCode,
       designation: "",
       createdAt: record.createdAt.toISOString(),
     },

@@ -1,25 +1,32 @@
 "use client";
 
+import { TablePagination } from "./table-pagination";
+import { TargetSummaryCard } from "./target-summary-card";
+import { ExportPreviewModal, type ExportPreviewData } from "./export-preview-modal";
+
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
-  Camera,
+  Briefcase,
+  Building2,
   Download,
   FileSpreadsheet,
   Filter,
   Loader2,
+  MapPin,
+  Phone,
   Target,
+  Users,
   X,
 } from "lucide-react";
-import { toast } from "sonner";
 import type { RecruiterPerformanceSummary } from "@/lib/performance";
 import { ReportBuilderModal } from "./report-builder-modal";
-import { ProfilePhotoAdjusterModal } from "./profile-photo-adjuster-modal";
+import { StatDrilldownModal, type StatDrilldownData } from "./stat-drilldown-modal";
 
 const PRESETS = [
-  { key: "this_week", label: "This Week" },
-  { key: "last_week", label: "Last Week" },
   { key: "today", label: "Today" },
   { key: "yesterday", label: "Yesterday" },
+  { key: "this_week", label: "This Week" },
+  { key: "last_week", label: "Last Week" },
   { key: "this_month", label: "This Month" },
   { key: "last_month", label: "Last Month" },
   { key: "q1", label: "Q1 (Jan – Mar)" },
@@ -28,6 +35,7 @@ const PRESETS = [
   { key: "q4", label: "Q4 (Oct – Dec)" },
   { key: "this_quarter", label: "This Quarter" },
   { key: "this_year", label: "This Year" },
+  { key: "last_year", label: "Last Year" },
   { key: "custom", label: "Custom Date Range" },
 ];
 
@@ -51,6 +59,7 @@ export function RecruiterTargetMonitorClient({
   const [summary, setSummary] = useState<RecruiterPerformanceSummary | null>(null);
   const [loading, setLoading] = useState(true);
   const [reportOpen, setReportOpen] = useState(false);
+  const [drilldown, setDrilldown] = useState<StatDrilldownData | null>(null);
 
   // Date-Wise Daily Performance table local filter
   const [tableFilterOpen, setTableFilterOpen] = useState(false);
@@ -61,11 +70,45 @@ export function RecruiterTargetMonitorClient({
   const [draftTableDateTo, setDraftTableDateTo] = useState("");
   const [draftTableOnlyActive, setDraftTableOnlyActive] = useState(false);
 
-  // Recruiter Profile Image
-  const [avatarUrl, setAvatarUrl] = useState<string | null>(`/api/profile/avatar?t=init`);
+  // Recruiter Profile Image & Metadata
+  const [avatarUrl] = useState<string | null>(`/api/profile/avatar?t=init`);
   const [avatarFailed, setAvatarFailed] = useState(false);
-  const [uploadingAvatar, setUploadingAvatar] = useState(false);
-  const [pendingAvatarFile, setPendingAvatarFile] = useState<File | null>(null);
+  const [profileMeta, setProfileMeta] = useState<{
+    department: string;
+    workLocation: string;
+    teamName: string;
+    reportingManager: string;
+    phone: string;
+    employeeCode: string;
+  }>({
+    department: "General Staffing",
+    workLocation: "Chennai, India",
+    teamName: "",
+    reportingManager: "",
+    phone: "",
+    employeeCode: "",
+  });
+
+  useEffect(() => {
+    let active = true;
+    fetch("/api/profile")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!active || !data?.profile) return;
+        setProfileMeta({
+          department: data.profile.department || "General Staffing",
+          workLocation: data.profile.workLocation || "Chennai, India",
+          teamName: data.profile.teamName || "",
+          reportingManager: data.profile.reportingManager || "",
+          phone: data.profile.phone || "",
+          employeeCode: data.profile.employeeCode || "",
+        });
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -90,28 +133,6 @@ export function RecruiterTargetMonitorClient({
     if (preset === "custom" && (!customFrom || !customTo)) return;
     loadData();
   }, [loadData, preset, customFrom, customTo]);
-
-  const handleAvatarUpload = async (file: File | null) => {
-    if (!file) return;
-    setUploadingAvatar(true);
-    try {
-      const fd = new FormData();
-      fd.append("avatar", file);
-      const res = await fetch("/api/profile/avatar", { method: "POST", body: fd });
-      const data = await res.json();
-      if (!res.ok) {
-        toast.error(data.error || "Could not upload profile photo.");
-      } else {
-        setAvatarFailed(false);
-        setAvatarUrl(data.url || `/api/profile/avatar?t=${Date.now()}`);
-        toast.success("Profile photo updated.");
-      }
-    } catch {
-      toast.error("Network error uploading profile photo.");
-    } finally {
-      setUploadingAvatar(false);
-    }
-  };
 
   const initials = userFullName
     .split(" ")
@@ -168,12 +189,37 @@ export function RecruiterTargetMonitorClient({
   }, [summary?.dailyRows, tableDateFrom, tableDateTo, tableOnlyActive]);
 
   // Show only the latest 5 records in the Date-Wise Daily Performance view table
+  const [dailyPage, setDailyPage] = useState(1);
   const visibleDailyRows = useMemo(
-    () => filteredDailyRows.slice(0, 5),
-    [filteredDailyRows]
+    () =>
+      filteredDailyRows.slice(
+        (Math.min(dailyPage, Math.max(1, Math.ceil(filteredDailyRows.length / 5))) - 1) * 5,
+        Math.min(dailyPage, Math.max(1, Math.ceil(filteredDailyRows.length / 5))) * 5
+      ),
+    [filteredDailyRows, dailyPage]
   );
 
   const hasTableFilter = Boolean(tableDateFrom || tableDateTo || tableOnlyActive);
+
+  const [exportPreview, setExportPreview] = useState<ExportPreviewData | null>(null);
+  const openExportPreview = (format: "xlsx" | "csv") => {
+    setExportPreview({
+      format,
+      title: "Target Monitor — Daily Performance",
+      headers: ["Date", "Sourced", "Submitted", "Interviewed", "Selected", "Joined", "Billed", "Target", "Strike Rate"],
+      rows: filteredDailyRows.map((r) => [
+        r.date,
+        r.sourced,
+        r.toBeInterviewed,
+        r.interviewed,
+        r.toBeJoined,
+        r.joined,
+        r.billed,
+        r.target,
+        r.target > 0 ? `${Math.round((r.joined / r.target) * 1000) / 10}%` : "—",
+      ]),
+    });
+  };
 
   const pct = summary?.targetAchievementPct ?? 0;
   const activePresetLabel =
@@ -182,14 +228,12 @@ export function RecruiterTargetMonitorClient({
       : PRESETS.find((p) => p.key === preset)?.label || "This Week";
 
   return (
-    <div className="space-y-5">
-      {/* Recruiter Profile Header with Uploadable Profile Photo & Filter Dropdown before Excel */}
-      <div className="rounded-2xl bg-gradient-to-r from-stanco-navy to-slate-800 text-white p-5 shadow-md flex flex-wrap items-center justify-between gap-4">
-        <div className="flex items-center gap-4">
-          <label
-            className="relative w-14 h-14 rounded-2xl bg-stanco-gold text-stanco-navy font-extrabold text-xl flex items-center justify-center shadow overflow-hidden cursor-pointer group shrink-0"
-            title="Click to upload / change profile photo"
-          >
+    <div className="space-y-3.5">
+      {/* Row 1: Larger Aesthetic Profile Frame (Left) + Profile Details Bar (Right) */}
+      <div className="flex flex-col sm:flex-row items-center sm:items-stretch gap-4">
+        {/* Left: Larger Profile Image with Aesthetic STANCO Frame */}
+        <div className="rounded-3xl bg-gradient-to-br from-[#102840] via-[#173a5e] to-[#0b1f33] p-2.5 border-2 border-[#FFCB05]/50 shadow-[0_12px_32px_rgba(16,40,64,0.28)] flex items-center justify-center shrink-0">
+          <div className="relative w-28 h-28 sm:w-32 sm:h-32 rounded-2xl bg-gradient-to-br from-[#FFCB05] to-amber-400 text-[#102840] font-extrabold text-3xl flex items-center justify-center border-[3px] border-[#FFCB05] shadow-[0_0_24px_rgba(255,203,5,0.42)] ring-4 ring-[#FFCB05]/20 overflow-hidden">
             {avatarUrl && !avatarFailed ? (
               // eslint-disable-next-line @next/next/no-img-element
               <img
@@ -201,37 +245,75 @@ export function RecruiterTargetMonitorClient({
             ) : (
               <span>{initials}</span>
             )}
-            <span className="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
-              {uploadingAvatar ? (
-                <Loader2 className="w-4 h-4 text-white animate-spin" />
-              ) : (
-                <Camera className="w-4 h-4 text-white" />
-              )}
-            </span>
-            <input
-              type="file"
-              accept=".png,.jpg,.jpeg,.webp"
-              className="hidden"
-              disabled={uploadingAvatar}
-              onChange={(e) => {
-                const f = e.target.files?.[0] || null;
-                if (f) setPendingAvatarFile(f);
-                e.target.value = "";
-              }}
-            />
-          </label>
-          <div>
-            <h1 className="text-xl font-extrabold">{summary?.fullName || userFullName}</h1>
-            <div className="flex flex-wrap items-center gap-2 text-xs text-slate-300 mt-0.5">
-              <span>{summary?.designation || "Recruiter"}</span>
-              <span>•</span>
-              <span className="font-mono text-stanco-gold font-semibold">
-                {summary?.employeeCode || "REC"}
+          </div>
+        </div>
+
+        {/* Right: Dedicated Profile Details Bar */}
+        <div className="flex-1 w-full rounded-2xl bg-gradient-to-r from-[#102840] via-[#133252] to-[#1a3f66] text-white px-5 py-4 shadow-lg border border-[#FFCB05]/25 flex flex-col justify-center min-w-0">
+          <div className="min-w-0 text-left space-y-1.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-white/10 border border-[#FFCB05]/40 text-[#FFCB05]">
+                <Target className="w-3 h-3" />
+                Target Monitor
               </span>
-              <span>•</span>
+              <span className="font-mono text-xs text-stanco-gold font-semibold">
+                {summary?.employeeCode || profileMeta.employeeCode || "REC"}
+              </span>
+            </div>
+
+            <h1 className="text-xl sm:text-2xl font-extrabold truncate">
+              {summary?.fullName || userFullName}
+            </h1>
+
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5 text-xs text-slate-200">
+              <span className="inline-flex items-center gap-1.5">
+                <Briefcase className="w-3.5 h-3.5 text-[#FFCB05] shrink-0" />
+                <span>{summary?.designation || "Recruiter"}</span>
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <Building2 className="w-3.5 h-3.5 text-[#FFCB05] shrink-0" />
+                <span>Department: <strong className="text-white">{profileMeta.department}</strong></span>
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <MapPin className="w-3.5 h-3.5 text-[#FFCB05] shrink-0" />
+                <span>Work Location: <strong className="text-white">{profileMeta.workLocation}</strong></span>
+              </span>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-[11px] text-slate-300 pt-0.5">
               <span>{userEmail}</span>
+              {profileMeta.phone && (
+                <span className="inline-flex items-center gap-1">
+                  <Phone className="w-3 h-3 text-[#FFCB05]" />
+                  {profileMeta.phone}
+                </span>
+              )}
+              {profileMeta.teamName && (
+                <span className="inline-flex items-center gap-1">
+                  <Users className="w-3 h-3 text-[#FFCB05]" />
+                  Team: {profileMeta.teamName}
+                </span>
+              )}
+              {profileMeta.reportingManager && (
+                <span>
+                  Reporting To: <strong className="text-white">{profileMeta.reportingManager}</strong>
+                </span>
+              )}
             </div>
           </div>
+        </div>
+      </div>
+
+      {/* Row 2: Compact Action Bar Below */}
+      <div className="rounded-xl bg-gradient-to-r from-[#102840] via-[#133252] to-[#1a3f66] text-white px-4 py-2.5 shadow-md border border-[#FFCB05]/20 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-2 text-xs text-slate-200">
+          <span className="font-semibold text-[#FFCB05]">Active Window:</span>
+          <span className="font-bold text-white">{activePresetLabel}</span>
+          {rangeDates.from && rangeDates.to && (
+            <span className="text-[11px] text-slate-300 hidden sm:inline">
+              ({rangeDates.from} to {rangeDates.to})
+            </span>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -323,7 +405,7 @@ export function RecruiterTargetMonitorClient({
                     }}
                     className="px-3 py-1.5 text-xs font-semibold rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
                   >
-                    Remove Filter
+                    Clear Filter
                   </button>
                   <button
                     type="button"
@@ -346,16 +428,16 @@ export function RecruiterTargetMonitorClient({
 
           <button
             type="button"
-            onClick={() => handleExport("xlsx")}
-            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-xl bg-white/10 hover:bg-white/20 text-white"
+            onClick={() => openExportPreview("xlsx")}
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-xl bg-white/10 hover:bg-white/20 text-white cursor-pointer"
           >
             <FileSpreadsheet className="w-3.5 h-3.5 text-stanco-gold" />
             Excel
           </button>
           <button
             type="button"
-            onClick={() => handleExport("csv")}
-            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-xl bg-white/10 hover:bg-white/20 text-white"
+            onClick={() => openExportPreview("csv")}
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-xl bg-white/10 hover:bg-white/20 text-white cursor-pointer"
           >
             <Download className="w-3.5 h-3.5" />
             CSV
@@ -365,7 +447,7 @@ export function RecruiterTargetMonitorClient({
             onClick={() => setReportOpen(true)}
             className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold rounded-xl bg-stanco-gold text-stanco-navy hover:bg-amber-400"
           >
-            Instant Report
+            Generate Report
           </button>
         </div>
       </div>
@@ -380,65 +462,116 @@ export function RecruiterTargetMonitorClient({
           {/* Performance Overview Cards (STANCO Outline Borders Only) */}
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
             {[
-              { label: "Sourced", value: summary?.sourced ?? 0, border: "border-2 border-[#102840] dark:border-[#FFCB05]/70", tone: "text-[#102840] dark:text-white" },
-              { label: "To Be Interviewed", value: summary?.toBeInterviewed ?? 0, border: "border-2 border-[#FFCB05]", tone: "text-[#102840] dark:text-[#FFCB05]" },
-              { label: "Interviewed", value: summary?.interviewed ?? 0, border: "border-2 border-[#102840] dark:border-[#FFCB05]/70", tone: "text-[#102840] dark:text-white" },
-              { label: "Selected", value: summary?.toBeJoined ?? 0, border: "border-2 border-[#FFCB05]", tone: "text-[#102840] dark:text-[#FFCB05]" },
-              { label: "Joined", value: summary?.joined ?? 0, border: "border-2 border-[#102840] dark:border-[#FFCB05]/70", tone: "text-[#102840] dark:text-white" },
-              { label: "Billed", value: summary?.billed ?? 0, border: "border-2 border-[#FFCB05]", tone: "text-[#102840] dark:text-[#FFCB05]" },
+              { label: "Sourced", value: summary?.sourced ?? 0, key: "sourced", tone: "text-[#102840] dark:text-white", formula: "Candidates sourced within the selected timeline." },
+              { label: "Submitted", value: summary?.toBeInterviewed ?? 0, key: "toBeInterviewed", tone: "text-[#102840] dark:text-[#FFCB05]", formula: "Profiles submitted to clients for interview review." },
+              { label: "Interviewed", value: summary?.interviewed ?? 0, key: "interviewed", tone: "text-[#102840] dark:text-white", formula: "Candidates who attended interviews in the selected timeline." },
+              { label: "Selected", value: summary?.toBeJoined ?? 0, key: "toBeJoined", tone: "text-[#102840] dark:text-[#FFCB05]", formula: "Candidates selected / offered awaiting joining." },
+              { label: "Joined", value: summary?.joined ?? 0, key: "joined", tone: "text-[#102840] dark:text-white", formula: "Active confirmed joiners (counts toward target achievement)." },
+              { label: "Billed", value: summary?.billed ?? 0, key: "billed", tone: "text-[#102840] dark:text-[#FFCB05]", formula: "Joined placements invoiced to clients." },
             ].map((card) => (
-              <div
+              <button
+                type="button"
                 key={card.label}
-                className="rounded-2xl bg-white dark:bg-slate-900 p-4 shadow-card hover:shadow-float transition-shadow"
+                onClick={() =>
+                  setDrilldown({
+                    title: card.label,
+                    value: card.value,
+                    subtitle: `Active Period: ${activePresetLabel}`,
+                    formula: card.formula,
+                    columns: [
+                      { key: "date", label: "Date" },
+                      { key: "count", label: card.label, align: "right" },
+                      { key: "target", label: "Daily Target", align: "right" },
+                    ],
+                    rows: (summary?.dailyRows || []).slice(0, 15).map((dr) => ({
+                      date: dr.date,
+                      count: (dr[card.key as keyof typeof dr] as number) ?? 0,
+                      target: dr.target,
+                    })),
+                  })
+                }
+                className="text-left rounded-2xl bg-white dark:bg-slate-900 p-4 shadow-card hover:shadow-float hover:ring-2 hover:ring-[#FFCB05]/70 transition-all cursor-pointer"
               >
                 <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
                   {card.label}
                 </div>
                 <div className={`text-2xl font-extrabold mt-1 tabular-nums ${card.tone}`}>{card.value}</div>
-              </div>
+              </button>
             ))}
           </div>
 
-          {/* Target Achievement */}
-          <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 shadow-sm space-y-3">
-            <div className="flex items-center justify-between">
-              <h2 className="text-sm font-bold text-stanco-navy dark:text-white flex items-center gap-2">
-                <Target className="w-4 h-4 text-stanco-gold" />
-                Target Achievement
-              </h2>
-              <span className="text-lg font-extrabold text-stanco-navy dark:text-stanco-gold">
-                {summary?.targetAchievementPct !== null && summary?.targetAchievementPct !== undefined
-                  ? `${summary.targetAchievementPct}%`
-                  : "Unassigned"}
-              </span>
-            </div>
-            <div className="w-full h-3 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
-              <div
-                className="h-full rounded-full bg-gradient-to-r from-stanco-navy to-stanco-gold transition-all"
-                style={{ width: `${Math.min(100, Math.max(0, pct))}%` }}
-              />
-            </div>
-            <div className="grid grid-cols-3 gap-2 pt-1 text-center">
-              <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60">
-                <div className="text-[11px] text-slate-500">Assigned Target</div>
-                <div className="text-base font-extrabold text-slate-800 dark:text-white">
-                  {summary?.assignedTarget ?? 0}
-                </div>
+          {/* Unified Target Summary Card */}
+          <TargetSummaryCard
+            title="Target"
+            assignedTarget={summary?.assignedTarget ?? 0}
+            achieved={summary?.achieved ?? 0}
+            stages={{
+              sourced: summary?.sourced ?? 0,
+              submitted: summary?.sourced ?? 0,
+              interviewed: summary?.interviewed ?? 0,
+              selected: summary?.toBeJoined ?? 0,
+              offered: summary?.toBeJoined ?? 0,
+              joined: summary?.joined ?? 0,
+              billed: summary?.billed ?? 0,
+            }}
+          />
+
+          {/* 8-Timeline Breakdown Table (Today, Week, Month, Q1-Q4, Yearly) */}
+          {summary && summary.timelineBreakdown && summary.timelineBreakdown.length > 0 && (
+            <div className="rounded-2xl bg-white dark:bg-slate-900 shadow-card overflow-hidden p-4 space-y-3">
+              <div className="flex items-center justify-between">
+                <h3 className="text-sm font-extrabold text-[#102840] dark:text-white flex items-center gap-2">
+                  <Target className="w-4 h-4 text-[#FFCB05]" />
+                  Timeline Performance
+                </h3>
+                <span className="text-[11px] font-semibold text-muted-foreground">
+                  Joined vs. Target Breakdown
+                </span>
               </div>
-              <div className="p-2.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/30">
-                <div className="text-[11px] text-emerald-700 dark:text-emerald-400">Achieved</div>
-                <div className="text-base font-extrabold text-emerald-700 dark:text-emerald-300">
-                  {summary?.achieved ?? 0}
-                </div>
-              </div>
-              <div className="p-2.5 rounded-xl bg-amber-50 dark:bg-amber-950/30">
-                <div className="text-[11px] text-amber-700 dark:text-amber-400">Remaining</div>
-                <div className="text-base font-extrabold text-amber-700 dark:text-amber-300">
-                  {summary?.remaining ?? 0}
-                </div>
+              <div className="overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-700">
+                <table className="w-full text-xs">
+                  <thead className="bg-[#102840] text-white">
+                    <tr>
+                      <th className="px-4 py-2.5 text-left font-bold">Timeline</th>
+                      <th className="px-4 py-2.5 text-right font-bold">Target</th>
+                      <th className="px-4 py-2.5 text-right font-bold">Achieved</th>
+                      <th className="px-4 py-2.5 text-right font-bold">Strike Rate</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                    {summary.timelineBreakdown.map((row) => {
+                      const sr = row.strikeRatePct ?? 0;
+                      const srTone =
+                        sr >= 100
+                          ? "text-emerald-600 dark:text-emerald-400 font-extrabold"
+                          : sr >= 75
+                            ? "text-[#102840] dark:text-[#FFCB05] font-bold"
+                            : "text-slate-700 dark:text-slate-200 font-bold";
+                      return (
+                        <tr
+                          key={row.key}
+                          className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40"
+                        >
+                          <td className="px-4 py-2.5 font-bold text-[#102840] dark:text-white">
+                            {row.timeline}
+                          </td>
+                          <td className="px-4 py-2.5 text-right tabular-nums text-slate-600 dark:text-slate-300 font-semibold">
+                            {row.target}
+                          </td>
+                          <td className="px-4 py-2.5 text-right tabular-nums font-extrabold text-[#102840] dark:text-white">
+                            {row.achieved}
+                          </td>
+                          <td className={`px-4 py-2.5 text-right tabular-nums ${srTone}`}>
+                            {row.strikeRatePct !== null ? `${row.strikeRatePct}%` : "—"}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
               </div>
             </div>
-          </div>
+          )}
 
           {/* Date-Wise Daily Performance Table (Latest 5 Records + Filter + Report Generation) */}
           <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm overflow-visible">
@@ -544,7 +677,7 @@ export function RecruiterTargetMonitorClient({
                           }}
                           className="px-3 py-1.5 text-xs font-semibold rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
                         >
-                          Remove Filter
+                          Clear Filter
                         </button>
                         <button
                           type="button"
@@ -595,9 +728,9 @@ export function RecruiterTargetMonitorClient({
                   <tr>
                     <th className="px-3 py-2.5 text-left font-bold">Date</th>
                     <th className="px-3 py-2.5 text-right font-bold">Sourced</th>
-                    <th className="px-3 py-2.5 text-right font-bold">To Be Interviewed</th>
+                    <th className="px-3 py-2.5 text-right font-bold">Submitted</th>
                     <th className="px-3 py-2.5 text-right font-bold">Interviewed</th>
-                    <th className="px-3 py-2.5 text-right font-bold">To Be Joined</th>
+                    <th className="px-3 py-2.5 text-right font-bold">Selected</th>
                     <th className="px-3 py-2.5 text-right font-bold">Joined</th>
                     <th className="px-3 py-2.5 text-right font-bold">Billed</th>
                     <th className="px-3 py-2.5 text-right font-bold">Daily Target</th>
@@ -642,9 +775,24 @@ export function RecruiterTargetMonitorClient({
                 </tbody>
               </table>
             </div>
+            <TablePagination
+              page={dailyPage}
+              pageSize={5}
+              totalItems={filteredDailyRows.length}
+              onPageChange={setDailyPage}
+            />
           </div>
         </>
       )}
+
+      <ExportPreviewModal
+        preview={exportPreview}
+        onClose={() => setExportPreview(null)}
+        onConfirmDownload={(fmt) => {
+          setExportPreview(null);
+          handleExport(fmt);
+        }}
+      />
 
       <ReportBuilderModal
         open={reportOpen}
@@ -653,15 +801,7 @@ export function RecruiterTargetMonitorClient({
         userRole={userRole}
       />
 
-      <ProfilePhotoAdjusterModal
-        file={pendingAvatarFile}
-        uploading={uploadingAvatar}
-        onCancel={() => setPendingAvatarFile(null)}
-        onSave={async (adjusted) => {
-          await handleAvatarUpload(adjusted);
-          setPendingAvatarFile(null);
-        }}
-      />
+      <StatDrilldownModal data={drilldown} onClose={() => setDrilldown(null)} />
     </div>
   );
 }

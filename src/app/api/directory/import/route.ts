@@ -5,11 +5,21 @@ import { generateErrorWorkbook, readWorksheetRows } from "@/lib/excel";
 
 function normalizeRecordType(raw: string, hasCollegeHeader: boolean): "VENDOR" | "COLLEGE" {
   const v = raw.trim().toLowerCase();
-  if (v === "vendor" || v === "staffing vendor" || v === "agency") return "VENDOR";
+  if (v === "vendor" || v === "staffing vendor" || v === "staffing agency" || v === "agency") return "VENDOR";
   if (v === "college" || v === "institute" || v === "university" || v === "placement") {
     return "COLLEGE";
   }
   return hasCollegeHeader ? "COLLEGE" : "VENDOR";
+}
+
+function normalizeVendorType(rawVendorType: string, recordType: "VENDOR" | "COLLEGE"): string {
+  const v = rawVendorType.trim().toLowerCase();
+  if (v.includes("college") || v.includes("university") || recordType === "COLLEGE") return "COLLEGE";
+  if (v.includes("ngo") || v.includes("trust") || v.includes("foundation")) return "NGO";
+  if (v.includes("freelanc") || v.includes("individual")) return "FREELANCER";
+  if (v.includes("training") || v.includes("skill") || v.includes("institute")) return "TRAINING_INSTITUTE";
+  if (v.includes("other")) return "OTHER";
+  return "STAFFING_AGENCY";
 }
 
 function splitFirstAndRest(raw: string): [string, string] {
@@ -59,6 +69,10 @@ export async function POST(request: Request) {
     const parsedRows = rawRows.map(({ rowNumber, values }) => {
       const hasCollegeHeader = Boolean(values["college name"] || values["college type"]);
       const recordType = normalizeRecordType(values["record type"] || "", hasCollegeHeader);
+      const vendorType = normalizeVendorType(
+        values["vendor type"] || values["type"] || values["record type"] || "",
+        recordType
+      );
 
       const name = (
         values["college name"] ||
@@ -117,6 +131,7 @@ export async function POST(request: Request) {
         rowNumber,
         data: {
           recordType,
+          vendorType,
           name,
           city,
           state,
@@ -194,106 +209,144 @@ export async function POST(request: Request) {
       });
     }
 
-    // Commit valid rows safely
+    // Commit valid rows safely (syncing all unified Vendor types into Vendor master)
     let importedCount = 0;
     let skippedCount = 0;
     const failedCount = errorRows.length;
 
-    await prisma.$transaction(async (tx) => {
-      for (const r of parsedRows) {
-        if (!r.valid) continue;
-        const key = `${r.data.recordType}|${r.data.name.trim().toLowerCase()}|${r.data.city
-          .trim()
-          .toLowerCase()}`;
-        const existingId = existingMap.get(key);
+    const existingVendors = await prisma.vendor.findMany({
+      where: { organizationId: user.organizationId },
+      select: { id: true, name: true },
+    });
+    const existingVendorMap = new Map(
+      existingVendors.map((v) => [v.name.trim().toLowerCase(), v.id])
+    );
 
-        if (existingId) {
-          if (duplicateStrategy === "update") {
-            await tx.directoryEntry.update({
-              where: { id: existingId },
-              data: { ...r.data, updatedById: user.id },
+    await prisma.$transaction(
+      async (tx) => {
+        for (const r of parsedRows) {
+          if (!r.valid) continue;
+          const { vendorType, ...dirData } = r.data;
+          const key = `${dirData.recordType}|${dirData.name.trim().toLowerCase()}|${dirData.city
+            .trim()
+            .toLowerCase()}`;
+          const existingId = existingMap.get(key);
+          let dirChanged = false;
+
+          if (existingId) {
+            if (duplicateStrategy === "update") {
+              await tx.directoryEntry.update({
+                where: { id: existingId },
+                data: { ...dirData, updatedById: user.id },
+              });
+              dirChanged = true;
+            }
+          } else {
+            const created = await tx.directoryEntry.create({
+              data: {
+                organizationId: user.organizationId,
+                ...dirData,
+                createdById: user.id,
+                updatedById: user.id,
+              },
             });
+            await tx.directoryActivityHistory.create({
+              data: {
+                organizationId: user.organizationId,
+                directoryEntryId: created.id,
+                action: "BULK_IMPORTED",
+                actorId: user.id,
+                remarks: `Imported from ${file.name} (Row ${r.rowNumber})`,
+              },
+            });
+            existingMap.set(key, created.id);
+            dirChanged = true;
+          }
+
+          let vendorChanged = false;
+          if (syncToVendorMaster) {
+            const vendorNameKey = dirData.name.trim().toLowerCase();
+            const existingVendorId = existingVendorMap.get(vendorNameKey);
+            const typeDetails: Record<string, string> = {};
+            if (vendorType === "COLLEGE") {
+              if (dirData.name) typeDetails.institutionName = dirData.name;
+              if (dirData.category) typeDetails.affiliation = dirData.category;
+              if (dirData.state) typeDetails.state = dirData.state;
+              if (dirData.courses) typeDetails.courses = dirData.courses;
+              if (dirData.contactPerson) typeDetails.placementOfficerName = dirData.contactPerson;
+              if (dirData.primaryPhone) typeDetails.placementOfficerPhone = dirData.primaryPhone;
+              if (dirData.email) typeDetails.placementOfficerEmail = dirData.email;
+              if (dirData.website) typeDetails.website = dirData.website;
+            } else if (dirData.category || dirData.state || dirData.serviceLocations) {
+              if (dirData.state) typeDetails.state = dirData.state;
+              if (dirData.category) typeDetails.specialization = dirData.category;
+              if (dirData.serviceLocations) typeDetails.serviceLocations = dirData.serviceLocations;
+            }
+            if (dirData.notes) typeDetails.notes = dirData.notes;
+            const hasTypeDetails = Object.keys(typeDetails).length > 0;
+            const typeDetailsJson = hasTypeDetails ? JSON.stringify(typeDetails) : undefined;
+
+            if (existingVendorId) {
+              if (duplicateStrategy === "update" && !isRecruiter) {
+                await tx.vendor.update({
+                  where: { id: existingVendorId },
+                  data: {
+                    vendorType,
+                    contactPerson: dirData.contactPerson || undefined,
+                    phone: dirData.primaryPhone || undefined,
+                    email: dirData.email || undefined,
+                    city: dirData.city || undefined,
+                    address: dirData.address || undefined,
+                    ...(typeDetailsJson ? { typeDetailsJson } : {}),
+                    status: dirData.isActive ? "ACTIVE" : "INACTIVE",
+                  },
+                });
+                vendorChanged = true;
+              }
+            } else {
+              const newVendor = await tx.vendor.create({
+                data: {
+                  organizationId: user.organizationId,
+                  name: dirData.name,
+                  vendorType,
+                  ...(typeDetailsJson ? { typeDetailsJson } : {}),
+                  contactPerson: dirData.contactPerson,
+                  phone: dirData.primaryPhone,
+                  email: dirData.email,
+                  city: dirData.city,
+                  address: dirData.address,
+                  status: isRecruiter || !dirData.isActive ? "INACTIVE" : "ACTIVE",
+                  approvalStatus: isRecruiter ? "SUBMITTED" : "APPROVED",
+                  submittedById: user.id,
+                  submittedAt: new Date(),
+                  ...(isRecruiter ? {} : { reviewedById: user.id, reviewedAt: new Date() }),
+                },
+              });
+              await tx.vendorApprovalHistory.create({
+                data: {
+                  organizationId: user.organizationId,
+                  vendorId: newVendor.id,
+                  action: isRecruiter ? "SUBMITTED" : "APPROVED",
+                  actorId: user.id,
+                  remarks: isRecruiter
+                    ? `Bulk submitted by recruiter via ${file.name} — pending Manager approval.`
+                    : `Bulk imported & approved via ${file.name}.`,
+                },
+              });
+              existingVendorMap.set(vendorNameKey, newVendor.id);
+              vendorChanged = true;
+            }
+          }
+
+          if (dirChanged || vendorChanged) {
             importedCount += 1;
           } else {
             skippedCount += 1;
           }
-        } else {
-          const created = await tx.directoryEntry.create({
-            data: {
-              organizationId: user.organizationId,
-              ...r.data,
-              createdById: user.id,
-              updatedById: user.id,
-            },
-          });
-          await tx.directoryActivityHistory.create({
-            data: {
-              organizationId: user.organizationId,
-              directoryEntryId: created.id,
-              action: "BULK_IMPORTED",
-              actorId: user.id,
-              remarks: `Imported from ${file.name} (Row ${r.rowNumber})`,
-            },
-          });
-          existingMap.set(key, created.id);
-          importedCount += 1;
         }
-
-        // Sync VENDOR directory records into Vendor Master (Recruiter uploads enter SUBMITTED approval queue)
-        if (syncToVendorMaster && r.data.recordType === "VENDOR" && r.data.isActive) {
-          const existingVendor = await tx.vendor.findUnique({
-            where: {
-              organizationId_name: {
-                organizationId: user.organizationId,
-                name: r.data.name,
-              },
-            },
-          });
-          if (existingVendor) {
-            if (!isRecruiter) {
-              await tx.vendor.update({
-                where: { id: existingVendor.id },
-                data: {
-                  contactPerson: r.data.contactPerson || undefined,
-                  phone: r.data.primaryPhone || undefined,
-                  email: r.data.email || undefined,
-                  city: r.data.city || undefined,
-                  status: "ACTIVE",
-                },
-              });
-            }
-          } else {
-            const newVendor = await tx.vendor.create({
-              data: {
-                organizationId: user.organizationId,
-                name: r.data.name,
-                contactPerson: r.data.contactPerson,
-                phone: r.data.primaryPhone,
-                email: r.data.email,
-                city: r.data.city,
-                address: r.data.address,
-                status: isRecruiter ? "INACTIVE" : "ACTIVE",
-                approvalStatus: isRecruiter ? "SUBMITTED" : "APPROVED",
-                submittedById: user.id,
-                submittedAt: new Date(),
-                ...(isRecruiter ? {} : { reviewedById: user.id, reviewedAt: new Date() }),
-              },
-            });
-            await tx.vendorApprovalHistory.create({
-              data: {
-                organizationId: user.organizationId,
-                vendorId: newVendor.id,
-                action: isRecruiter ? "SUBMITTED" : "APPROVED",
-                actorId: user.id,
-                remarks: isRecruiter
-                  ? `Bulk submitted by recruiter via ${file.name} — pending Manager approval.`
-                  : `Bulk imported & approved via ${file.name}.`,
-              },
-            });
-          }
-        }
-      }
-    });
+      },
+      { timeout: 30000 }
+    );
 
     const batch = await prisma.importBatch.create({
       data: {

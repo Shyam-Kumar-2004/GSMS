@@ -1,16 +1,21 @@
 "use client";
 
+import { TablePagination } from "./table-pagination";
+
 import React, { useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   AlertTriangle,
   ChevronDown,
   ExternalLink,
+  Eye,
   FileSpreadsheet,
   Filter,
   Paperclip,
   Plus,
   Search,
+  Trash2,
+  Upload,
   UserPlus,
   Users,
   X,
@@ -26,16 +31,16 @@ import {
   SOCIAL_MEDIA_SUB_OPTIONS,
   SOURCE_TYPE_LABELS,
 } from "@/lib/utils";
-import { LIFECYCLE_STAGE_LABELS, normalizeLifecycleStage } from "@/lib/lifecycle";
 import { BulkSourcedUploadDrawer } from "./bulk-sourced-upload-modal";
+import { CvPreviewModal, type CvAttachmentPreview } from "./cv-preview-modal";
 import {
   Button,
   Card,
+  ConfirmDialog,
   EmptyState,
   FormField,
   Input,
   Select,
-  StatusBadge,
 } from "./ui/primitives";
 
 interface ManagerSourcedRow {
@@ -43,7 +48,13 @@ interface ManagerSourcedRow {
   candidateCode: string;
   fullName: string;
   mobile: string;
+  alternateMobile: string;
   email: string;
+  experienceYears: number;
+  gender: string;
+  age: number | null;
+  qualification: string;
+  department: string;
   clientName: string;
   jobCode: string;
   jobTitle: string;
@@ -54,6 +65,14 @@ interface ManagerSourcedRow {
   status: string;
   sourcingDate: string;
   joinedDate: string;
+  attachment: {
+    id: string;
+    originalName: string;
+    mimeType: string;
+    sizeBytes: number;
+    uploadedByName: string;
+    createdAt: string;
+  } | null;
 }
 
 export function ManagerSourcingClient({
@@ -76,6 +95,11 @@ export function ManagerSourcingClient({
   const router = useRouter();
   const [candidates, setCandidates] = useState<ManagerSourcedRow[]>(initialCandidates);
   const [bulkOpen, setBulkOpen] = useState(false);
+  const [previewAttachment, setPreviewAttachment] = useState<CvAttachmentPreview | null>(null);
+  const [uploadingRowId, setUploadingRowId] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<ManagerSourcedRow | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [candidatesPage, setCandidatesPage] = useState(1);
   const [submitting, setSubmitting] = useState(false);
   const [checkingDup, setCheckingDup] = useState(false);
   const [dupCheck, setDupCheck] = useState<{
@@ -95,6 +119,11 @@ export function ManagerSourcingClient({
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [cvFile, setCvFile] = useState<File | null>(null);
+  const [cvParseScore, setCvParseScore] = useState<{
+    score: number;
+    grade: "High" | "Medium" | "Low";
+    issues: string[];
+  } | null>(null);
   const [parsingCv, setParsingCv] = useState(false);
 
   // Filter & Bulk Status Update state (matching Recruiter workspace)
@@ -132,6 +161,88 @@ export function ManagerSourcingClient({
         .includes(q);
     });
   }, [candidates, tableSearch, tableClient, tableStatus, tableDateFrom, tableDateTo]);
+
+  async function handleInlineStatusChange(c: ManagerSourcedRow, nextStatus: string) {
+    try {
+      const res = await fetch(`/api/candidates/${c.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          status: nextStatus,
+          ...(nextStatus === "JOINED" && !c.joinedDate ? { joinedDate: today } : {}),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        toast.error(data.error || "Could not update status.");
+        return;
+      }
+      setCandidates((prev) =>
+        prev.map((row) =>
+          row.id === c.id
+            ? {
+                ...row,
+                status: nextStatus,
+                joinedDate:
+                  nextStatus === "JOINED" && !row.joinedDate ? today : row.joinedDate,
+              }
+            : row
+        )
+      );
+      toast.success(`Updated ${c.fullName} to ${ACTIVE_CANDIDATE_STATUS_OPTIONS[nextStatus as keyof typeof ACTIVE_CANDIDATE_STATUS_OPTIONS] || nextStatus}.`);
+      router.refresh();
+    } catch {
+      toast.error("Network error updating status.");
+    }
+  }
+
+  async function handleRowCvUpload(candidateId: string, file: File | null) {
+    if (!file) return;
+    if (file.size > 5 * 1024 * 1024) {
+      toast.error("CV file exceeds the 5 MB limit.");
+      return;
+    }
+    setUploadingRowId(candidateId);
+    try {
+      const fd = new FormData();
+      fd.append("cv", file);
+      const res = await fetch(`/api/candidates/${candidateId}/cv`, { method: "POST", body: fd });
+      const data = await res.json();
+      if (!res.ok) {
+        toast.error(data.error || "Could not upload CV.");
+        return;
+      }
+      setCandidates((prev) =>
+        prev.map((r) => (r.id === candidateId ? { ...r, attachment: data.attachment } : r))
+      );
+      toast.success("CV attached.");
+    } catch {
+      toast.error("Network error uploading CV.");
+    } finally {
+      setUploadingRowId(null);
+    }
+  }
+
+  async function handleConfirmDelete() {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    try {
+      const res = await fetch(`/api/candidates/${deleteTarget.id}`, { method: "DELETE" });
+      if (!res.ok) {
+        const d = await res.json();
+        toast.error(d.error || "Could not delete candidate.");
+        return;
+      }
+      setCandidates((prev) => prev.filter((r) => r.id !== deleteTarget.id));
+      toast.success(`Deleted ${deleteTarget.fullName}.`);
+      setDeleteTarget(null);
+      router.refresh();
+    } catch {
+      toast.error("Network error deleting candidate.");
+    } finally {
+      setDeleting(false);
+    }
+  }
 
   async function handleBulkStatusUpdate() {
     if (selectedIds.length === 0) {
@@ -191,7 +302,9 @@ export function ManagerSourcingClient({
     address: "",
     experienceYears: "0",
     clientId: clients[0]?.id || "",
+    otherClientId: "",
     jobRequirementId: "",
+    otherJobRequirementId: "",
     workLocation: clients[0]?.location || "",
     sourceType: "FIELD_SOURCING",
     sourceDetail: "",
@@ -251,9 +364,37 @@ export function ManagerSourcingClient({
     [jobs, form.clientId]
   );
 
+  function handleRemoveCv() {
+    setCvFile(null);
+    setCvParseScore(null);
+    if (fileInputRef.current) fileInputRef.current.value = "";
+    setForm((prev) => ({
+      ...prev,
+      fullName: "",
+      mobile: "",
+      email: "",
+      gender: "",
+      age: "",
+      address: "",
+      experienceYears: "0",
+      sourceDetail: "",
+      vendorId: "",
+      joinedDate: "",
+      remarks: "",
+    }));
+    setDupCheck(null);
+    try {
+      window.localStorage.removeItem(MANAGER_ENTRY_DRAFT_KEY);
+    } catch {
+      // ignore
+    }
+    toast.info("CV removed and form fields cleared.");
+  }
+
   async function handleSelectCv(file: File | null) {
     if (!file) {
       setCvFile(null);
+      setCvParseScore(null);
       return;
     }
     if (file.size > 5 * 1024 * 1024) {
@@ -261,6 +402,7 @@ export function ManagerSourcingClient({
       return;
     }
     setCvFile(file);
+    setCvParseScore(null);
 
     const lower = file.name.toLowerCase();
     if (!lower.endsWith(".pdf") && !lower.endsWith(".docx") && !lower.endsWith(".txt")) {
@@ -277,8 +419,11 @@ export function ManagerSourcingClient({
         toast.warning(data.error || "CV attached, but auto-fill could not read the file.");
         return;
       }
+      if (data.parseScore) {
+        setCvParseScore(data.parseScore);
+      }
       if (data.warning) {
-        toast.info(data.warning);
+        toast.warning(data.warning);
         return;
       }
       const p = data.parsed;
@@ -322,7 +467,16 @@ export function ManagerSourcingClient({
         handleCheckDuplicate(p.mobile, p.email || "");
       }
       if (filledLabels.length > 0) {
-        toast.success(`Auto-filled from CV: ${filledLabels.join(", ")}.`);
+        const sc = data.parseScore as { score: number; grade: string; issues: string[] } | undefined;
+        if (sc && sc.score < 80) {
+          toast.warning(
+            `Parsed CV (${sc.score}% ${sc.grade}) — review ${sc.issues.slice(0, 2).join(", ")}.`
+          );
+        } else {
+          toast.success(
+            `Auto-filled from CV${sc ? ` (${sc.score}% ${sc.grade})` : ""}: ${filledLabels.join(", ")}.`
+          );
+        }
       }
     } catch {
       toast.warning("CV attached, but auto-fill encountered a network error.");
@@ -357,7 +511,9 @@ export function ManagerSourcingClient({
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (!form.fullName.trim() || !form.mobile.trim() || !form.clientId) {
+    const effectiveClientId = form.otherClientId || form.clientId;
+    const effectiveJobId = form.otherClientId ? form.otherJobRequirementId : form.jobRequirementId;
+    if (!form.fullName.trim() || !form.mobile.trim() || !effectiveClientId) {
       toast.error("Candidate Name, Mobile Number, and Client are required.");
       return;
     }
@@ -371,8 +527,8 @@ export function ManagerSourcingClient({
       if (form.age.trim()) fd.append("age", form.age.trim());
       if (form.address.trim()) fd.append("address", form.address.trim());
       fd.append("experienceYears", form.experienceYears || "0");
-      fd.append("clientId", form.clientId);
-      if (form.jobRequirementId) fd.append("jobRequirementId", form.jobRequirementId);
+      fd.append("clientId", effectiveClientId);
+      if (effectiveJobId) fd.append("jobRequirementId", effectiveJobId);
       fd.append("workLocation", form.workLocation.trim());
       fd.append("sourceType", form.sourceType);
       if (form.sourceDetail) fd.append("sourceDetail", form.sourceDetail);
@@ -413,7 +569,13 @@ export function ManagerSourcingClient({
           candidateCode: c.candidateCode,
           fullName: c.fullName,
           mobile: c.mobile,
+          alternateMobile: c.alternateMobile || "",
           email: c.email,
+          experienceYears: c.experienceYears ?? 0,
+          gender: c.gender || "",
+          age: c.age ?? null,
+          qualification: c.qualification || "",
+          department: c.department || "",
           clientName: c.client.name,
           jobCode: c.jobRequirement.jobCode,
           jobTitle: c.jobRequirement.title,
@@ -424,6 +586,7 @@ export function ManagerSourcingClient({
           status: c.status,
           sourcingDate: c.sourcingDate,
           joinedDate: c.joinedDate || "",
+          attachment: null,
         },
         ...prev,
       ]);
@@ -499,10 +662,10 @@ export function ManagerSourcingClient({
         <div className="bg-[#102840] px-5 py-3.5 text-white flex flex-col sm:flex-row sm:items-center justify-between gap-3 cursor-pointer">
           <div>
             <div className="text-[11px] font-bold uppercase tracking-[0.16em] text-[#FFCB05]">
-              MANAGER DIRECT SOURCING
+              TALENT POOL
             </div>
             <h2 className="text-xl font-extrabold mt-0.5 flex items-center gap-2">
-              Candidate Sourcing
+              Talent Pool
               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white/10 text-[10px] font-semibold text-slate-200">
                 <ChevronDown
                   className={`w-3 h-3 text-[#FFCB05] transition-transform duration-700 ease-in-out ${
@@ -526,11 +689,11 @@ export function ManagerSourcingClient({
               onClick={() => setBulkOpen(true)}
             >
               <FileSpreadsheet className="w-4 h-4 text-[#FFCB05]" />
-              Excel Upload
+              Excel Import
             </Button>
             <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#FFCB05]/20 text-[#FFCB05] border border-[#FFCB05]/40 text-xs font-bold">
               <UserPlus className="w-3.5 h-3.5" />
-              Initial Stage: Sourced
+              Stage: Sourced
             </span>
           </div>
         </div>
@@ -653,7 +816,7 @@ export function ManagerSourcingClient({
           )}
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-            <FormField label="Client" required>
+            <FormField label="Client" required={!form.otherClientId}>
               <Select
                 value={form.clientId}
                 onChange={(e) => {
@@ -662,11 +825,13 @@ export function ManagerSourcingClient({
                   setForm({
                     ...form,
                     clientId: cid,
+                    otherClientId: "",
                     jobRequirementId: "",
+                    otherJobRequirementId: "",
                     workLocation: c?.location || form.workLocation,
                   });
                 }}
-                required
+                required={!form.otherClientId}
               >
                 <option value="">Select Client</option>
                 {clients.map((c) => (
@@ -676,7 +841,7 @@ export function ManagerSourcingClient({
                 ))}
               </Select>
             </FormField>
-            <FormField label="Job Requirement">
+            <FormField label="Job Position">
               <Select
                 value={form.jobRequirementId}
                 onChange={(e) => setForm({ ...form, jobRequirementId: e.target.value })}
@@ -687,6 +852,56 @@ export function ManagerSourcingClient({
                     {j.jobCode} — {j.title}
                   </option>
                 ))}
+              </Select>
+            </FormField>
+            <FormField
+              label="Other Client (Cross-Client)"
+              hint={
+                form.otherClientId
+                  ? "Submitting profile to cross-client"
+                  : "Optional: if profile fits another client"
+              }
+            >
+              <Select
+                value={form.otherClientId}
+                onChange={(e) => {
+                  const ocid = e.target.value;
+                  const oc = clients.find((item) => item.id === ocid);
+                  const fallback = clients.find((item) => item.id === form.clientId);
+                  setForm({
+                    ...form,
+                    otherClientId: ocid,
+                    otherJobRequirementId: "",
+                    workLocation: oc?.location || fallback?.location || form.workLocation,
+                  });
+                }}
+              >
+                <option value="">— Use Primary Client —</option>
+                {clients
+                  .filter((c) => c.id !== form.clientId)
+                  .map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
+              </Select>
+            </FormField>
+            <FormField label="Cross-Client Job Position">
+              <Select
+                value={form.otherJobRequirementId}
+                disabled={!form.otherClientId}
+                onChange={(e) => setForm({ ...form, otherJobRequirementId: e.target.value })}
+              >
+                <option value="">
+                  {form.otherClientId ? "Auto-map cross-client role" : "Select Other Client first"}
+                </option>
+                {jobs
+                  .filter((j) => j.clientId === form.otherClientId)
+                  .map((j) => (
+                    <option key={j.id} value={j.id}>
+                      {j.jobCode} — {j.title}
+                    </option>
+                  ))}
               </Select>
             </FormField>
             <FormField label="Sourcing Channel" required>
@@ -804,17 +1019,35 @@ export function ManagerSourcingClient({
                     ? `${cvFile.name} (${formatFileSize(cvFile.size)})`
                     : "Attach CV / PDF (Auto-fills Form)"}
               </label>
-              {cvFile && (
+              {cvParseScore && (
+                <span
+                  className={`inline-flex items-center gap-1 h-9 px-2.5 rounded-xl text-xs font-bold border ${
+                    cvParseScore.grade === "High"
+                      ? "bg-emerald-500/10 text-emerald-700 border-emerald-500/30 dark:text-emerald-300"
+                      : cvParseScore.grade === "Medium"
+                        ? "bg-amber-500/10 text-amber-700 border-amber-500/30 dark:text-amber-300"
+                        : "bg-rose-500/10 text-rose-700 border-rose-500/30 dark:text-rose-300"
+                  }`}
+                  title={
+                    cvParseScore.issues.length > 0
+                      ? `Review: ${cvParseScore.issues.join(" • ")}`
+                      : "All key fields parsed accurately"
+                  }
+                >
+                  Parse: {cvParseScore.score}% ({cvParseScore.grade})
+                </span>
+              )}
+              {(cvFile || hasActiveEntryDraft) && (
                 <Button
                   type="button"
-                  variant="ghost"
-                  size="icon"
-                  onClick={() => {
-                    setCvFile(null);
-                    if (fileInputRef.current) fileInputRef.current.value = "";
-                  }}
+                  variant="secondary"
+                  size="sm"
+                  onClick={handleRemoveCv}
+                  className="h-9 text-xs border border-rose-300 text-rose-700 hover:bg-rose-50 dark:border-rose-800 dark:text-rose-300 dark:hover:bg-rose-950/40"
+                  title="Remove CV and unfill all form fields"
                 >
-                  <X className="w-4 h-4" />
+                  <X className="w-3.5 h-3.5 mr-1" />
+                  Remove CV
                 </Button>
               )}
               <Input
@@ -848,7 +1081,7 @@ export function ManagerSourcingClient({
             <div className="flex items-center gap-2">
               <Users className="w-4 h-4 text-[#102840] dark:text-[#FFCB05]" />
               <h3 className="text-sm font-bold text-foreground">
-                Candidates Directly Sourced by You ({filteredCandidates.length} of {candidates.length})
+                My Pipeline ({filteredCandidates.length} of {candidates.length})
               </h3>
             </div>
             <Button variant="secondary" size="sm" onClick={() => router.push("/candidates")}>
@@ -905,7 +1138,7 @@ export function ManagerSourcingClient({
                 }}
               >
                 <X className="w-3.5 h-3.5" />
-                Remove Filter
+                Clear Filter
               </Button>
             )}
           </div>
@@ -1069,16 +1302,19 @@ export function ManagerSourcingClient({
                   />
                 </th>
                 <th className="px-4 py-3 text-left font-bold text-[#FFCB05]">Candidate</th>
-                <th className="px-3 py-3 text-left font-bold">Client &amp; Role</th>
-                <th className="px-3 py-3 text-left font-bold">Channel</th>
-                <th className="px-3 py-3 text-left font-bold">Stage &amp; Status</th>
-                <th className="px-4 py-3 text-right font-bold">Sourcing Date</th>
+                <th className="px-3 py-3 text-left font-bold">Contact &amp; Email</th>
+                <th className="px-3 py-3 text-left font-bold">Profile (Exp / G / Age)</th>
+                <th className="px-3 py-3 text-left font-bold">Client &amp; Source</th>
+                <th className="px-3 py-3 text-left font-bold">Sourced / DOJ</th>
+                <th className="px-3 py-3 text-left font-bold">Current Status</th>
+                <th className="px-3 py-3 text-center font-bold">CV</th>
+                <th className="px-4 py-3 text-right font-bold">Action</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border">
               {filteredCandidates.length === 0 ? (
                 <tr>
-                  <td colSpan={6}>
+                  <td colSpan={9}>
                     <EmptyState
                       icon={<UserPlus className="w-6 h-6" />}
                       title="No manager-sourced candidates match your filter"
@@ -1087,11 +1323,14 @@ export function ManagerSourcingClient({
                   </td>
                 </tr>
               ) : (
-                filteredCandidates.slice(0, 10).map((c) => {
-                  const normStage = normalizeLifecycleStage(c.lifecycleStage) || "SOURCED";
-                  return (
+                filteredCandidates
+                  .slice(
+                    (Math.min(candidatesPage, Math.max(1, Math.ceil(filteredCandidates.length / 10))) - 1) * 10,
+                    Math.min(candidatesPage, Math.max(1, Math.ceil(filteredCandidates.length / 10))) * 10
+                  )
+                  .map((c) => (
                     <tr key={c.id} className="hover:bg-[#FFCB05]/10 transition">
-                      <td className="px-3 py-3 text-center">
+                      <td className="px-3 py-2.5 text-center">
                         <input
                           type="checkbox"
                           checked={selectedIds.includes(c.id)}
@@ -1105,45 +1344,110 @@ export function ManagerSourcingClient({
                           className="w-3.5 h-3.5 rounded border-slate-300"
                         />
                       </td>
-                      <td className="px-4 py-3">
+                      <td className="px-4 py-2.5">
                         <div className="font-bold text-foreground">{c.fullName}</div>
-                        <div className="text-xs text-muted-foreground tabular-nums">
-                          {c.candidateCode} &middot; {c.mobile}
+                        <div className="text-[11px] text-muted-foreground tabular-nums">
+                          {c.candidateCode}
                         </div>
                       </td>
-                      <td className="px-3 py-3 text-xs">
+                      <td className="px-3 py-2.5 text-xs">
+                        <div className="font-semibold tabular-nums">{c.mobile}</div>
+                        {c.email && (
+                          <div className="text-[11px] text-muted-foreground break-all">{c.email}</div>
+                        )}
+                      </td>
+                      <td className="px-3 py-2.5 text-xs">
+                        <div className="font-semibold text-foreground">
+                          {c.experienceYears} yrs &middot; {c.gender || "—"} &middot;{" "}
+                          {c.age ? `${c.age}y` : "—"}
+                        </div>
+                        {(c.qualification || c.department) && (
+                          <div className="text-[11px] text-muted-foreground">
+                            {[c.qualification, c.department].filter(Boolean).join(" / ")}
+                          </div>
+                        )}
+                      </td>
+                      <td className="px-3 py-2.5 text-xs">
                         <div className="font-semibold text-foreground">{c.clientName}</div>
-                        <div className="text-muted-foreground">
-                          {c.jobCode} &middot; {c.jobTitle}
-                        </div>
-                      </td>
-                      <td className="px-3 py-3 text-xs">
-                        <span className="px-2 py-0.5 rounded-md bg-muted border border-border font-medium">
+                        <div className="text-[11px] text-muted-foreground">
                           {SOURCE_TYPE_LABELS[c.sourceType] || c.sourceType}
                           {c.sourceDetail ? ` (${c.sourceDetail})` : ""}
-                        </span>
+                        </div>
                         {c.vendorName && (
-                          <div className="text-[11px] text-sky-600 dark:text-sky-400 mt-0.5">
+                          <div className="text-[11px] text-sky-600 dark:text-sky-400">
                             {c.vendorName}
                           </div>
                         )}
                       </td>
-                      <td className="px-3 py-3">
-                        <StatusBadge
-                          status={normStage}
-                          label={CANDIDATE_STATUS_LABELS[c.status] || LIFECYCLE_STAGE_LABELS[normStage]}
-                        />
+                      <td className="px-3 py-2.5 text-xs tabular-nums">
+                        <div className="font-semibold">{c.sourcingDate}</div>
+                        <div className="text-[11px] text-emerald-600 dark:text-emerald-400">
+                          DOJ: {c.joinedDate || "—"}
+                        </div>
                       </td>
-                      <td className="px-4 py-3 text-right text-xs text-muted-foreground tabular-nums">
-                        {c.sourcingDate}
+                      <td className="px-3 py-2.5">
+                        <Select
+                          value={c.status}
+                          onChange={(e) => handleInlineStatusChange(c, e.target.value)}
+                          className="h-8 text-xs min-w-[130px]"
+                        >
+                          {Object.entries(ACTIVE_CANDIDATE_STATUS_OPTIONS).map(([k, label]) => (
+                            <option key={k} value={k}>
+                              {label}
+                            </option>
+                          ))}
+                        </Select>
+                      </td>
+                      <td className="px-3 py-2.5 text-center">
+                        {c.attachment ? (
+                          <button
+                            type="button"
+                            onClick={() => setPreviewAttachment(c.attachment)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-sky-500/10 text-sky-700 dark:text-sky-300 text-xs font-semibold hover:bg-sky-500/20 cursor-pointer"
+                            title={c.attachment.originalName}
+                          >
+                            <Eye className="w-3.5 h-3.5" />
+                            CV
+                          </button>
+                        ) : (
+                          <label className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-muted/60 border border-border text-xs font-semibold text-muted-foreground hover:border-[#FFCB05] hover:text-foreground cursor-pointer">
+                            <Upload className="w-3.5 h-3.5" />
+                            {uploadingRowId === c.id ? "..." : "Attach"}
+                            <input
+                              type="file"
+                              accept=".pdf,.doc,.docx,.png,.jpg,.jpeg"
+                              className="hidden"
+                              disabled={uploadingRowId === c.id}
+                              onChange={(e) => {
+                                handleRowCvUpload(c.id, e.target.files?.[0] || null);
+                                e.target.value = "";
+                              }}
+                            />
+                          </label>
+                        )}
+                      </td>
+                      <td className="px-4 py-2.5 text-right whitespace-nowrap">
+                        <Button
+                          type="button"
+                          variant="destructive"
+                          size="sm"
+                          onClick={() => setDeleteTarget(c)}
+                          title="Delete candidate"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </Button>
                       </td>
                     </tr>
-                  );
-                })
+                  ))
               )}
             </tbody>
           </table>
         </div>
+        <TablePagination
+          page={candidatesPage}
+          totalItems={filteredCandidates.length}
+          onPageChange={setCandidatesPage}
+        />
       </Card>
 
       {/* Bulk Excel Upload Drawer */}
@@ -1153,6 +1457,21 @@ export function ManagerSourcingClient({
         clients={clients}
         onImported={() => router.refresh()}
         teamMembers={teamMembers}
+      />
+
+      <CvPreviewModal
+        attachment={previewAttachment}
+        onClose={() => setPreviewAttachment(null)}
+      />
+
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        title="Delete Candidate?"
+        description={`Are you sure you want to delete ${deleteTarget?.fullName || "this candidate"}?`}
+        confirmLabel="Delete"
+        loading={deleting}
+        onConfirm={handleConfirmDelete}
+        onClose={() => setDeleteTarget(null)}
       />
     </div>
   );

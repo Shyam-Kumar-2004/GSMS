@@ -1,5 +1,7 @@
 "use client";
 
+import { HeaderProfileAvatar } from "./header-profile-avatar";
+
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
@@ -14,6 +16,7 @@ import {
 } from "lucide-react";
 import { AdvancedFilterBar, type ColumnToggleDef } from "./advanced-filter-bar";
 import { ReportBuilderModal } from "./report-builder-modal";
+import { TablePagination } from "./table-pagination";
 import type { FilterFieldDefinition, FilterGroup } from "@/lib/filter-engine";
 
 interface SourcedCandidateRow {
@@ -58,9 +61,10 @@ const ALL_COLUMNS: ColumnToggleDef[] = [
 const STAGE_TABS = [
   { key: "ALL", label: "All Sourced" },
   { key: "SOURCED", label: "Sourced" },
-  { key: "TO_BE_INTERVIEWED", label: "To Be Interviewed" },
+  { key: "SUBMITTED", label: "Submitted" },
   { key: "INTERVIEWED", label: "Interviewed" },
-  { key: "TO_BE_JOINED", label: "To Be Joined" },
+  { key: "TO_BE_JOINED", label: "Selected" },
+  { key: "OFFERED", label: "Offered" },
   { key: "JOINED", label: "Joined" },
   { key: "BILLED", label: "Billed" },
 ];
@@ -121,9 +125,10 @@ export function MySourcedCandidatesClient({
         type: "dropdown",
         options: [
           { value: "SOURCED", label: "Sourced" },
-          { value: "TO_BE_INTERVIEWED", label: "To Be Interviewed" },
+          { value: "SUBMITTED", label: "Submitted" },
           { value: "INTERVIEWED", label: "Interviewed" },
-          { value: "TO_BE_JOINED", label: "To Be Joined" },
+          { value: "TO_BE_JOINED", label: "Selected" },
+          { value: "OFFERED", label: "Offered" },
           { value: "JOINED", label: "Joined" },
           { value: "BILLED", label: "Billed" },
         ],
@@ -255,29 +260,29 @@ export function MySourcedCandidatesClient({
   return (
     <div className="space-y-5">
       {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-extrabold text-stanco-navy dark:text-white flex items-center gap-2.5">
-            <Users className="w-6 h-6 text-stanco-gold" />
-            My Sourced Candidates
-          </h1>
-          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-            Personal sourcing pipeline backed by the central Candidate Directory with advanced filtering &amp; export
-          </p>
+      <div className="rounded-2xl bg-gradient-to-r from-[#102840] via-[#133252] to-[#1a3f66] text-white px-5 py-4 shadow-md border border-[#1e4976]/40 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <HeaderProfileAvatar />
+          <div>
+            <h1 className="text-2xl font-extrabold text-white">My Pipeline</h1>
+            <p className="text-xs text-slate-300 mt-0.5">
+              Personal sourcing pipeline backed by the central Talent Pool Directory with advanced filtering &amp; export
+            </p>
+          </div>
         </div>
         <div className="flex items-center gap-2">
           <Link
             href="/candidates"
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-xl border border-white/20 bg-white/10 text-white hover:bg-white/20 transition"
           >
             <ExternalLink className="w-3.5 h-3.5" />
-            Central Directory
+            Talent Directory
           </Link>
           <Link
             href="/recruiter"
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-xl bg-stanco-navy text-white hover:bg-stanco-navy/90"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold rounded-xl bg-[#FFCB05] text-[#102840] hover:bg-amber-300 transition"
           >
-            <UserPlus className="w-3.5 h-3.5 text-stanco-gold" />
+            <UserPlus className="w-3.5 h-3.5" />
             Add Candidate
           </Link>
         </div>
@@ -374,9 +379,10 @@ export function MySourcedCandidatesClient({
               className="px-2.5 py-1.5 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
             >
               <option value="SOURCED">Sourced</option>
-              <option value="TO_BE_INTERVIEWED">To Be Interviewed</option>
+              <option value="SUBMITTED">Submitted</option>
               <option value="INTERVIEWED">Interviewed</option>
-              <option value="TO_BE_JOINED">To Be Joined</option>
+              <option value="TO_BE_JOINED">Selected</option>
+              <option value="OFFERED">Offered</option>
               <option value="JOINED">Joined</option>
               <option value="BILLED">Billed</option>
               <option value="REJECTED">Rejected</option>
@@ -549,32 +555,12 @@ export function MySourcedCandidatesClient({
         </div>
 
         {/* Pagination */}
-        <div className="flex items-center justify-between text-xs text-slate-500">
-          <span>
-            Showing <strong>{items.length}</strong> of <strong>{pagination.total}</strong> candidates
-          </span>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              disabled={pagination.page <= 1}
-              onClick={() => setPage((p) => Math.max(1, p - 1))}
-              className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 disabled:opacity-40"
-            >
-              <ChevronLeft className="w-4 h-4" />
-            </button>
-            <span>
-              Page {pagination.page} of {pagination.totalPages}
-            </span>
-            <button
-              type="button"
-              disabled={pagination.page >= pagination.totalPages}
-              onClick={() => setPage((p) => Math.min(pagination.totalPages, p + 1))}
-              className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 disabled:opacity-40"
-            >
-              <ChevronRight className="w-4 h-4" />
-            </button>
-          </div>
-        </div>
+        <TablePagination
+          page={pagination.page}
+          pageSize={pagination.pageSize || 10}
+          totalItems={pagination.total}
+          onPageChange={setPage}
+        />
       </div>
 
       <ReportBuilderModal

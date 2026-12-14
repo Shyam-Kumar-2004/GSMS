@@ -30,9 +30,10 @@ import { cn } from "@/lib/utils";
 
 const LIFECYCLE_STAGES = [
   { label: "Sourced", icon: UserPlus },
-  { label: "To Be Interviewed", icon: CalendarCheck },
+  { label: "Submitted", icon: CalendarCheck },
   { label: "Interviewed", icon: Users },
-  { label: "To Be Joined", icon: FileCheck2 },
+  { label: "Selected", icon: FileCheck2 },
+  { label: "Offered", icon: Sparkles },
   { label: "Joined", icon: UserCheck },
   { label: "Billed", icon: Receipt },
 ];
@@ -49,6 +50,9 @@ export function LoginClient() {
   const [errorMsg, setErrorMsg] = useState("");
   const [showForgotNote, setShowForgotNote] = useState(false);
   const [activeStage, setActiveStage] = useState(0);
+  const [twoFactorChallenge, setTwoFactorChallenge] = useState<string | null>(null);
+  const [twoFactorEmail, setTwoFactorEmail] = useState("");
+  const [totpCode, setTotpCode] = useState("");
 
   // Subtle animated progression through the 6 lifecycle stages (respects reduced motion & tab visibility)
   useEffect(() => {
@@ -85,11 +89,53 @@ export function LoginClient() {
         return;
       }
 
+      if (data.requiresTwoFactor && data.challengeToken) {
+        setTwoFactorChallenge(data.challengeToken);
+        setTwoFactorEmail(data.user?.email || email.trim());
+        setTotpCode("");
+        setLoading(false);
+        return;
+      }
+
       toast.success(`Welcome back, ${data.user.fullName}.`);
       router.push(data.redirectTo || "/dashboard");
       router.refresh();
     } catch {
       setErrorMsg("Network error while signing in. Please try again.");
+      setLoading(false);
+    }
+  }
+
+  async function handleVerifyTwoFactor(e: React.FormEvent) {
+    e.preventDefault();
+    if (loading || !twoFactorChallenge) return;
+    setErrorMsg("");
+
+    const clean = totpCode.replace(/\s+/g, "");
+    if (!/^\d{6}$/.test(clean)) {
+      setErrorMsg("Please enter the 6-digit code from your authenticator app.");
+      return;
+    }
+
+    setLoading(true);
+    try {
+      const res = await fetch("/api/auth/verify-2fa", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ challengeToken: twoFactorChallenge, code: clean }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setErrorMsg(data.error || "Invalid authenticator code.");
+        setLoading(false);
+        return;
+      }
+
+      toast.success(`Welcome back, ${data.user.fullName}.`);
+      router.push(data.redirectTo || "/dashboard");
+      router.refresh();
+    } catch {
+      setErrorMsg("Network error while verifying code. Please try again.");
       setLoading(false);
     }
   }
@@ -350,7 +396,74 @@ export function LoginClient() {
               )}
             </AnimatePresence>
 
-            {/* Login Form */}
+            {/* Login Form or 2FA Step */}
+            {twoFactorChallenge ? (
+              <form onSubmit={handleVerifyTwoFactor} className="space-y-4">
+                <div className="rounded-xl bg-[#E8F0FA]/70 dark:bg-white/5 border border-slate-200 dark:border-white/10 p-3.5 text-xs text-[#102C4A] dark:text-slate-200">
+                  <div className="font-bold flex items-center gap-1.5">
+                    <ShieldCheck className="w-4 h-4 text-[#10B981]" />
+                    Authenticator Verification
+                  </div>
+                  <p className="mt-1 text-[#64748B] dark:text-slate-300">
+                    Enter the 6-digit verification code from your authenticator app for{" "}
+                    <strong className="text-[#102C4A] dark:text-white">{twoFactorEmail}</strong>.
+                  </p>
+                </div>
+
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="login-totp"
+                    className="block text-xs font-bold text-[#102C4A] dark:text-slate-200"
+                  >
+                    6-Digit Authenticator Code
+                  </label>
+                  <input
+                    id="login-totp"
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={6}
+                    autoFocus
+                    required
+                    value={totpCode}
+                    onChange={(e) => setTotpCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
+                    placeholder="000000"
+                    className="w-full h-12 px-4 rounded-xl bg-[#E8F0FA]/70 dark:bg-[#102C4A] border border-slate-200 dark:border-white/15 text-center text-lg font-extrabold tracking-[0.35em] tabular-nums text-[#102C4A] dark:text-white focus:outline-none focus:ring-2 focus:ring-[#F5C400]"
+                  />
+                </div>
+
+                <motion.button
+                  type="submit"
+                  disabled={loading}
+                  whileHover={prefersReduced ? undefined : { y: -1 }}
+                  whileTap={prefersReduced ? undefined : { scale: 0.99 }}
+                  className="w-full h-11 rounded-xl bg-gradient-to-r from-[#F5C400] via-[#FFD52A] to-[#F5C400] hover:brightness-105 text-[#102C4A] font-extrabold text-sm shadow-[0_8px_20px_-6px_rgba(245,196,0,0.65)] transition-all flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer"
+                >
+                  {loading ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      <span>Verifying...</span>
+                    </>
+                  ) : (
+                    <>
+                      <ShieldCheck className="w-4 h-4" />
+                      <span>Verify &amp; Sign In</span>
+                    </>
+                  )}
+                </motion.button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTwoFactorChallenge(null);
+                    setTotpCode("");
+                    setErrorMsg("");
+                  }}
+                  className="w-full text-center text-xs font-semibold text-[#64748B] dark:text-slate-300 hover:text-[#102C4A] dark:hover:text-white cursor-pointer"
+                >
+                  ← Back to Sign In
+                </button>
+              </form>
+            ) : (
             <form onSubmit={handleSubmit} className="space-y-4">
               {/* B. Email Address */}
               <div className="space-y-1.5">
@@ -461,6 +574,7 @@ export function LoginClient() {
                 )}
               </motion.button>
             </form>
+            )}
 
             {/* G. Security Footer */}
             <div className="pt-4 border-t border-slate-200 dark:border-white/10 flex flex-wrap items-center justify-between gap-2 text-[11.5px] text-[#64748B] dark:text-slate-300">

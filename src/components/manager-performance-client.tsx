@@ -1,5 +1,10 @@
 "use client";
 
+import { HeaderProfileAvatar } from "./header-profile-avatar";
+
+import { TablePagination } from "./table-pagination";
+import { ExportPreviewModal, type ExportPreviewData } from "./export-preview-modal";
+
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Award,
@@ -14,12 +19,15 @@ import {
   X,
 } from "lucide-react";
 import type { RecruiterPerformanceSummary } from "@/lib/performance";
+import { InteractiveRecruiterCard } from "./interactive-recruiter-card";
 import { ReportBuilderModal } from "./report-builder-modal";
+import { StatDrilldownModal, type StatDrilldownData } from "./stat-drilldown-modal";
 
 const PRESETS = [
+  { key: "today", label: "Today" },
+  { key: "yesterday", label: "Yesterday" },
   { key: "this_week", label: "This Week" },
   { key: "last_week", label: "Last Week" },
-  { key: "today", label: "Today" },
   { key: "this_month", label: "This Month" },
   { key: "last_month", label: "Last Month" },
   { key: "q1", label: "Q1 (Jan – Mar)" },
@@ -28,6 +36,7 @@ const PRESETS = [
   { key: "q4", label: "Q4 (Oct – Dec)" },
   { key: "this_quarter", label: "This Quarter" },
   { key: "this_year", label: "This Year" },
+  { key: "last_year", label: "Last Year" },
   { key: "custom", label: "Custom Date Range" },
 ];
 
@@ -54,9 +63,9 @@ interface PerfResponse {
   };
 }
 
-function calcStrikeRate(joined: number, interviewed: number): number {
-  if (interviewed <= 0) return 0;
-  return Math.round((joined / interviewed) * 1000) / 10;
+function calcStrikeRate(achieved: number, target: number): number {
+  if (target <= 0) return 0;
+  return Math.round((achieved / target) * 1000) / 10;
 }
 
 export function ManagerPerformanceClient({ userRole }: { userRole: string }) {
@@ -82,8 +91,48 @@ export function ManagerPerformanceClient({ userRole }: { userRole: string }) {
   const [selectedRecruiter, setSelectedRecruiter] =
     useState<RecruiterPerformanceSummary | null>(null);
   const [reportOpen, setReportOpen] = useState(false);
+  const [drilldown, setDrilldown] = useState<StatDrilldownData | null>(null);
   const [failedAvatars, setFailedAvatars] = useState<Record<string, boolean>>({});
   const [cardRecruiterFilter, setCardRecruiterFilter] = useState<string>("TOP_3");
+  const [leaderboardPage, setLeaderboardPage] = useState(1);
+  const [exportPreview, setExportPreview] = useState<ExportPreviewData | null>(null);
+
+  const openExportPreview = (format: "xlsx" | "csv") => {
+    setExportPreview({
+      format,
+      title: "Recruiter Performance Leaderboard",
+      headers: [
+        "Rank",
+        "Recruiter",
+        "Code",
+        "Sourced",
+        "Submitted",
+        "Interviewed",
+        "Selected",
+        "Offered",
+        "Joined",
+        "Billed",
+        "Target",
+        "Achieved",
+        "Strike Rate",
+      ],
+      rows: rankedRecruiters.map((r, idx) => [
+        `#${idx + 1}`,
+        r.fullName,
+        r.employeeCode,
+        r.sourced,
+        r.submitted ?? 0,
+        r.interviewed,
+        r.toBeJoined,
+        r.offered ?? 0,
+        r.joined,
+        r.billed,
+        r.assignedTarget,
+        r.joined,
+        `${r.strikeRatePct}%`,
+      ]),
+    });
+  };
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -114,7 +163,7 @@ export function ManagerPerformanceClient({ userRole }: { userRole: string }) {
   const rankedRecruiters = useMemo(() => {
     const list = (data?.recruiters || []).map((r) => ({
       ...r,
-      strikeRatePct: calcStrikeRate(r.joined, r.interviewed),
+      strikeRatePct: calcStrikeRate(r.joined, r.assignedTarget),
     }));
     return list.sort((a, b) => {
       const pctA = a.targetAchievementPct ?? -1;
@@ -127,8 +176,8 @@ export function ManagerPerformanceClient({ userRole }: { userRole: string }) {
   }, [data?.recruiters]);
 
   const teamStrikeRate = useMemo(
-    () => calcStrikeRate(data?.totals.joined ?? 0, data?.totals.interviewed ?? 0),
-    [data?.totals.joined, data?.totals.interviewed]
+    () => calcStrikeRate(data?.totals.joined ?? 0, data?.totals.assignedTarget ?? 0),
+    [data?.totals.joined, data?.totals.assignedTarget]
   );
 
   const activeFilterCount = [
@@ -166,16 +215,16 @@ export function ManagerPerformanceClient({ userRole }: { userRole: string }) {
 
   return (
     <div className="space-y-5">
-      {/* Header with Consolidated Filter Dropdown BEFORE Excel */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-extrabold text-stanco-navy dark:text-white flex items-center gap-2.5">
-            <BarChart3 className="w-6 h-6 text-stanco-gold" />
-            Recruiter Performance Monitor
-          </h1>
-          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-            Head-to-head recruiter leaderboard, achieved targets, strike rates &amp; client conversion
-          </p>
+      {/* Header with STANCO Navy Card & Consolidated Filter Dropdown BEFORE Excel */}
+      <div className="rounded-2xl bg-gradient-to-r from-[#102840] via-[#133252] to-[#1a3f66] text-white px-5 py-4 shadow-md border border-[#1e4976]/40 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <HeaderProfileAvatar />
+          <div>
+            <h1 className="text-2xl font-extrabold text-white">Target Monitor</h1>
+            <p className="text-xs text-slate-300 mt-0.5">
+              Recruiter leaderboard, quota attainment, strike rates &amp; placement conversion
+            </p>
+          </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -194,21 +243,23 @@ export function ManagerPerformanceClient({ userRole }: { userRole: string }) {
               }}
               className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-bold rounded-xl border transition cursor-pointer ${
                 activeFilterCount > 0 || filterOpen
-                  ? "bg-[#102840] text-white border-[#102840]"
-                  : "bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:border-[#FFCB05]"
+                  ? "bg-[#FFCB05] text-[#102840] border-[#FFCB05]"
+                  : "bg-white/10 text-white border-white/20 hover:border-[#FFCB05]"
               }`}
             >
-              <Filter className="w-3.5 h-3.5 text-[#FFCB05]" />
+              <Filter className={`w-3.5 h-3.5 ${activeFilterCount > 0 || filterOpen ? "text-[#102840]" : "text-[#FFCB05]"}`} />
               <span>Filter: {activePresetLabel}</span>
               {activeFilterCount > 0 && (
-                <span className="px-1.5 py-0.2 rounded-full bg-[#FFCB05] text-[#102840] text-[10px] font-extrabold">
+                <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-extrabold ${
+                  activeFilterCount > 0 || filterOpen ? "bg-[#102840] text-[#FFCB05]" : "bg-[#FFCB05] text-[#102840]"
+                }`}>
                   {activeFilterCount}
                 </span>
               )}
             </button>
 
             {filterOpen && (
-              <div className="absolute right-0 mt-2 w-80 sm:w-96 rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl p-4 z-50 space-y-3">
+              <div className="absolute right-0 mt-2 w-80 sm:w-96 rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 shadow-2xl p-4 z-50 space-y-3">
                 <div className="flex items-center justify-between pb-2 border-b border-slate-200 dark:border-slate-700">
                   <span className="text-xs font-extrabold uppercase tracking-wider">
                     Performance Filters
@@ -339,7 +390,7 @@ export function ManagerPerformanceClient({ userRole }: { userRole: string }) {
                     }}
                     className="px-3 py-1.5 text-xs font-semibold rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
                   >
-                    Remove Filter
+                    Clear Filter
                   </button>
                   <button
                     type="button"
@@ -365,26 +416,26 @@ export function ManagerPerformanceClient({ userRole }: { userRole: string }) {
 
           <button
             type="button"
-            onClick={() => handleExport("xlsx")}
-            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50"
+            onClick={() => openExportPreview("xlsx")}
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-xl border border-white/20 bg-white/10 text-white hover:bg-white/20 transition cursor-pointer"
           >
-            <FileSpreadsheet className="w-3.5 h-3.5" />
+            <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-300" />
             Excel
           </button>
           <button
             type="button"
-            onClick={() => handleExport("csv")}
-            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50"
+            onClick={() => openExportPreview("csv")}
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-xl border border-white/20 bg-white/10 text-white hover:bg-white/20 transition cursor-pointer"
           >
-            <Download className="w-3.5 h-3.5" />
+            <Download className="w-3.5 h-3.5 text-slate-200" />
             CSV
           </button>
           <button
             type="button"
             onClick={() => setReportOpen(true)}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold rounded-xl bg-stanco-gold text-stanco-navy hover:bg-amber-400"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold rounded-xl bg-[#FFCB05] text-[#102840] hover:bg-amber-300 transition cursor-pointer"
           >
-            Instant Report
+            Generate Report
           </button>
         </div>
       </div>
@@ -396,74 +447,119 @@ export function ManagerPerformanceClient({ userRole }: { userRole: string }) {
         </div>
       ) : (
         <>
-          {/* Dynamic STANCO Outline-Border Summary KPI Cards */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2.5">
-            {[
-              {
-                label: "Sourced",
-                value: data?.totals.sourced ?? 0,
-                border: "border-2 border-[#102840] dark:border-[#FFCB05]/70",
-                tone: "text-[#102840] dark:text-white",
-              },
-              {
-                label: "Interviewed",
-                value: data?.totals.interviewed ?? 0,
-                border: "border-2 border-[#FFCB05]",
-                tone: "text-[#102840] dark:text-[#FFCB05]",
-              },
-              {
-                label: "Selected",
-                value: data?.totals.toBeJoined ?? 0,
-                border: "border-2 border-[#102840] dark:border-[#FFCB05]/70",
-                tone: "text-[#102840] dark:text-white",
-              },
-              {
-                label: "Joined",
-                value: data?.totals.joined ?? 0,
-                border: "border-2 border-[#FFCB05]",
-                tone: "text-[#102840] dark:text-[#FFCB05]",
-              },
-              {
-                label: "Billed",
-                value: data?.totals.billed ?? 0,
-                border: "border-2 border-[#102840] dark:border-[#FFCB05]/70",
-                tone: "text-[#102840] dark:text-white",
-              },
-              {
-                label: "Achieved",
-                value: `${data?.totals.achieved ?? 0}/${data?.totals.assignedTarget ?? 0}`,
-                border: "border-2 border-[#FFCB05]",
-                tone: "text-[#102840] dark:text-[#FFCB05]",
-              },
-              {
-                label: "Strike Rate",
-                value: `${teamStrikeRate}%`,
-                border: "border-2 border-[#102840] dark:border-[#FFCB05]/70",
-                tone: "text-[#102840] dark:text-white",
-              },
-              {
-                label: "Conversion",
-                value:
-                  data?.totals.recruitmentConversionPct !== null &&
-                  data?.totals.recruitmentConversionPct !== undefined
-                    ? `${data.totals.recruitmentConversionPct}%`
-                    : "0%",
-                border: "border-2 border-[#FFCB05]",
-                tone: "text-[#102840] dark:text-[#FFCB05]",
-              },
-            ].map((k) => (
-              <div
-                key={k.label}
-                className="rounded-xl bg-white dark:bg-slate-900 px-3 py-2.5 shadow-card hover:shadow-float transition-shadow"
-              >
-                <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
-                  {k.label}
+          {/* Row 1: Target, Achieved, Strike Rate in one line */}
+          <div className="space-y-3">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              {[
+                {
+                  label: "Target",
+                  value: data?.totals.assignedTarget ?? 0,
+                  tone: "text-[#102840] dark:text-[#FFCB05]",
+                  formula: "Sum of scaled monthly joining targets across recruiters in scope.",
+                },
+                {
+                  label: "Achieved",
+                  value: data?.totals.joined ?? 0,
+                  tone: "text-emerald-600 dark:text-emerald-400",
+                  formula: "Sum of confirmed joinings (excluding post-joining absconds) in the active period.",
+                },
+                {
+                  label: "Strike Rate",
+                  value: `${teamStrikeRate}%`,
+                  tone: "text-[#102840] dark:text-[#FFCB05]",
+                  formula: "Team Achieved ÷ Team Target × 100.",
+                },
+              ].map((k) => (
+                <button
+                  type="button"
+                  key={k.label}
+                  onClick={() =>
+                    setDrilldown({
+                      title: k.label,
+                      value: k.value,
+                      subtitle: `Active Period: ${activePresetLabel}`,
+                      formula: k.formula,
+                      columns: [
+                        { key: "name", label: "Recruiter" },
+                        { key: "target", label: "Target", align: "right" },
+                        { key: "achieved", label: "Achieved", align: "right" },
+                        { key: "strike", label: "Strike Rate", align: "right" },
+                      ],
+                      rows: (data?.recruiters || []).map((r) => ({
+                        name: r.fullName,
+                        target: r.assignedTarget,
+                        achieved: r.achieved,
+                        strike:
+                          r.assignedTarget > 0
+                            ? `${Math.round((r.achieved / r.assignedTarget) * 1000) / 10}%`
+                            : "—",
+                      })),
+                    })
+                  }
+                  className="text-left rounded-xl bg-white dark:bg-slate-900 px-4 py-3 shadow-card hover:shadow-float hover:ring-2 hover:ring-[#FFCB05]/70 transition-all cursor-pointer"
+                >
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500 whitespace-nowrap">
+                    {k.label}
+                  </div>
+                  <div className={`text-2xl font-extrabold mt-1 tabular-nums ${k.tone}`}>
+                    {k.value}
+                  </div>
+                </button>
+              ))}
+            </div>
+
+            {/* Row 2: Sourced, Submitted, Interviewed, Selected, Offered, Joined, Billed in one line */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3">
+              {[
+                {
+                  label: "Sourced",
+                  value: data?.totals.sourced ?? 0,
+                  tone: "text-[#102840] dark:text-white",
+                },
+                {
+                  label: "Submitted",
+                  value: (data?.recruiters || []).reduce((s, r) => s + (r.submitted ?? 0), 0),
+                  tone: "text-sky-700 dark:text-sky-400",
+                },
+                {
+                  label: "Interviewed",
+                  value: data?.totals.interviewed ?? 0,
+                  tone: "text-[#102840] dark:text-[#FFCB05]",
+                },
+                {
+                  label: "Selected",
+                  value: data?.totals.toBeJoined ?? 0,
+                  tone: "text-[#102840] dark:text-white",
+                },
+                {
+                  label: "Offered",
+                  value: (data?.recruiters || []).reduce((s, r) => s + (r.offered ?? 0), 0),
+                  tone: "text-indigo-700 dark:text-indigo-400",
+                },
+                {
+                  label: "Joined",
+                  value: data?.totals.joined ?? 0,
+                  tone: "text-emerald-600 dark:text-emerald-400",
+                },
+                {
+                  label: "Billed",
+                  value: data?.totals.billed ?? 0,
+                  tone: "text-amber-600 dark:text-[#FFCB05]",
+                },
+              ].map((k) => (
+                <div
+                  key={k.label}
+                  className="rounded-xl bg-white dark:bg-slate-900 px-3.5 py-3 shadow-card hover:shadow-float transition-shadow"
+                >
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500 whitespace-nowrap">
+                    {k.label}
+                  </div>
+                  <div className={`text-2xl font-extrabold mt-1 tabular-nums ${k.tone}`}>
+                    {k.value}
+                  </div>
                 </div>
-                <div className={`text-xl font-extrabold mt-0.5 tabular-nums ${k.tone}`}>
-                  {k.value}
-                </div>
-              </div>
-            ))}
+              ))}
+            </div>
           </div>
 
           {/* Individual Recruiter Performance Showcase Cards (Top 3 Default + Full Text Labels) */}
@@ -481,7 +577,7 @@ export function ManagerPerformanceClient({ userRole }: { userRole: string }) {
                   <div className="flex items-center gap-2">
                     <h2 className="text-sm font-extrabold text-[#102840] dark:text-white flex items-center gap-2">
                       <Trophy className="w-4 h-4 text-[#FFCB05]" />
-                      Individual Recruiter Performance Cards
+                      Recruiter Cards
                     </h2>
                     <span className="text-[11px] text-slate-500 hidden sm:inline">
                       ({visibleCards.length} of {rankedRecruiters.length})
@@ -517,137 +613,18 @@ export function ManagerPerformanceClient({ userRole }: { userRole: string }) {
                 >
                   {visibleCards.map((r) => {
                     const rankIdx = rankedRecruiters.findIndex((x) => x.recruiterId === r.recruiterId);
-                    const initials = r.fullName
-                      .split(" ")
-                      .map((p) => p[0])
-                      .join("")
-                      .slice(0, 2)
-                      .toUpperCase();
-                    const pct = Math.min(100, Math.max(0, r.targetAchievementPct ?? 0));
-                    const radius = 17;
-                    const circumference = 2 * Math.PI * radius;
-                    const dashOffset = circumference - (pct / 100) * circumference;
-                    const isTop = rankIdx === 0;
-
                     return (
-                      <div
+                      <InteractiveRecruiterCard
                         key={r.recruiterId}
-                        onClick={() => setSelectedRecruiter(r)}
-                        className="group rounded-2xl bg-white dark:bg-slate-900 p-3 shadow-card hover:shadow-float transition-all cursor-pointer space-y-2"
-                      >
-                        {/* Compact Top Row: Avatar + Name + Circular SVG Gauge */}
-                        <div className="flex items-center justify-between gap-2">
-                          <div className="flex items-center gap-2.5 min-w-0">
-                            <div className="relative w-9 h-9 rounded-xl bg-[#102840] text-[#FFCB05] font-extrabold text-xs flex items-center justify-center overflow-hidden shrink-0 border-2 border-[#FFCB05]">
-                              {!failedAvatars[r.userId] ? (
-                                // eslint-disable-next-line @next/next/no-img-element
-                                <img
-                                  src={`/api/profile/avatar?userId=${r.userId}`}
-                                  alt={r.fullName}
-                                  onError={() =>
-                                    setFailedAvatars((prev) => ({ ...prev, [r.userId]: true }))
-                                  }
-                                  className="w-full h-full object-cover"
-                                />
-                              ) : (
-                                <span>{initials}</span>
-                              )}
-                              <span
-                                className={`absolute -bottom-0.5 -right-0.5 px-1 py-0 rounded-tl-md text-[8px] font-extrabold ${
-                                  isTop
-                                    ? "bg-[#FFCB05] text-[#102840]"
-                                    : "bg-[#102840] text-white"
-                                }`}
-                              >
-                                #{rankIdx + 1}
-                              </span>
-                            </div>
-                            <div className="min-w-0">
-                              <div className="font-extrabold text-xs text-[#102840] dark:text-white leading-snug break-words">
-                                {r.fullName}
-                              </div>
-                              <div className="text-[10px] text-slate-500 leading-snug break-words">
-                                {r.employeeCode} · {r.teamName}
-                              </div>
-                            </div>
-                          </div>
-
-                          {/* Compact Circular Target Achievement Gauge */}
-                          <div className="relative w-10 h-10 shrink-0 flex items-center justify-center">
-                            <svg className="w-10 h-10 -rotate-90" viewBox="0 0 44 44">
-                              <circle
-                                cx="22"
-                                cy="22"
-                                r={radius}
-                                fill="none"
-                                stroke="currentColor"
-                                strokeWidth="4"
-                                className="text-slate-200 dark:text-slate-800"
-                              />
-                              <circle
-                                cx="22"
-                                cy="22"
-                                r={radius}
-                                fill="none"
-                                stroke="#FFCB05"
-                                strokeWidth="4"
-                                strokeLinecap="round"
-                                strokeDasharray={circumference}
-                                strokeDashoffset={dashOffset}
-                              />
-                            </svg>
-                            <span className="absolute text-[9.5px] font-extrabold text-[#102840] dark:text-[#FFCB05] tabular-nums">
-                              {r.targetAchievementPct !== null ? `${Math.round(r.targetAchievementPct)}%` : "—"}
-                            </span>
-                          </div>
-                        </div>
-
-                        {/* Compact Key Highlights */}
-                        <div className="grid grid-cols-3 gap-1.5 text-center">
-                          <div className="rounded-lg bg-slate-50 dark:bg-slate-800/70 px-1.5 py-1.5 border border-slate-200/70 dark:border-slate-700">
-                            <div className="text-[9px] font-bold uppercase text-slate-500">Achieved</div>
-                            <div className="text-xs font-extrabold text-[#102840] dark:text-white tabular-nums">
-                              {r.achieved}/{r.assignedTarget}
-                            </div>
-                          </div>
-                          <div className="rounded-lg bg-slate-50 dark:bg-slate-800/70 px-1.5 py-1.5 border border-slate-200/70 dark:border-slate-700">
-                            <div className="text-[9px] font-bold uppercase text-slate-500">Strike Rate</div>
-                            <div className="text-xs font-extrabold text-[#102840] dark:text-[#FFCB05] tabular-nums">
-                              {r.strikeRatePct}%
-                            </div>
-                          </div>
-                          <div className="rounded-lg bg-slate-50 dark:bg-slate-800/70 px-1.5 py-1.5 border border-slate-200/70 dark:border-slate-700">
-                            <div className="text-[9px] font-bold uppercase text-slate-500">Conversion</div>
-                            <div className="text-xs font-extrabold text-[#102840] dark:text-white tabular-nums">
-                              {r.recruitmentConversionPct !== null ? `${r.recruitmentConversionPct}%` : "0%"}
-                            </div>
-                          </div>
-                        </div>
-
-                        {/* Full-Text 5-Stage Funnel Strip */}
-                        <div className="grid grid-cols-5 gap-1 pt-1.5 border-t border-slate-100 dark:border-slate-800 text-center text-[10px]">
-                          <div>
-                            <div className="font-extrabold text-[#102840] dark:text-white tabular-nums">{r.sourced}</div>
-                            <div className="text-slate-500 text-[9.5px] font-medium">Sourced</div>
-                          </div>
-                          <div>
-                            <div className="font-extrabold text-[#102840] dark:text-white tabular-nums">{r.interviewed}</div>
-                            <div className="text-slate-500 text-[9.5px] font-medium">Interviewed</div>
-                          </div>
-                          <div>
-                            <div className="font-extrabold text-[#102840] dark:text-white tabular-nums">{r.toBeJoined}</div>
-                            <div className="text-slate-500 text-[9.5px] font-medium">Selected</div>
-                          </div>
-                          <div>
-                            <div className="font-extrabold text-[#102840] dark:text-[#FFCB05] tabular-nums">{r.joined}</div>
-                            <div className="text-slate-500 text-[9.5px] font-medium">Joined</div>
-                          </div>
-                          <div>
-                            <div className="font-extrabold text-[#102840] dark:text-[#FFCB05] tabular-nums">{r.billed}</div>
-                            <div className="text-slate-500 text-[9.5px] font-medium">Billed</div>
-                          </div>
-                        </div>
-                      </div>
+                        recruiter={r}
+                        rankIdx={rankIdx}
+                        activePresetLabel={activePresetLabel}
+                        failedAvatar={Boolean(failedAvatars[r.userId])}
+                        onAvatarError={(userId) =>
+                          setFailedAvatars((prev) => ({ ...prev, [userId]: true }))
+                        }
+                        onSelect={setSelectedRecruiter}
+                      />
                     );
                   })}
                 </div>
@@ -656,11 +633,11 @@ export function ManagerPerformanceClient({ userRole }: { userRole: string }) {
           })()}
 
           {/* Ranked Recruiter Performance Breakdown (Highest Performer on Top) */}
-          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm overflow-hidden">
+          <div id="leaderboard" className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm overflow-hidden">
             <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
               <h2 className="text-sm font-bold text-stanco-navy dark:text-white flex items-center gap-2">
                 <Trophy className="w-4 h-4 text-[#FFCB05]" />
-                Recruiter Performance Leaderboard ({rankedRecruiters.length})
+                Performance Leaderboard ({rankedRecruiters.length})
               </h2>
               <span className="text-xs text-slate-500">
                 Ranked highest performer first · Click Inspect for daily &amp; client breakdown
@@ -672,20 +649,21 @@ export function ManagerPerformanceClient({ userRole }: { userRole: string }) {
                   <tr>
                     <th className="px-3 py-2.5 text-center font-bold">Rank</th>
                     <th className="px-3 py-2.5 text-left font-bold">Recruiter</th>
-                    <th className="px-3 py-2.5 text-right font-bold">Target</th>
-                    <th className="px-3 py-2.5 text-right font-bold">Achieved</th>
-                    <th className="px-3 py-2.5 text-right font-bold">Target %</th>
+                    <th className="px-3 py-2.5 text-right font-bold">Sourced</th>
+                    <th className="px-3 py-2.5 text-right font-bold">Submitted</th>
                     <th className="px-3 py-2.5 text-right font-bold">Interviewed</th>
                     <th className="px-3 py-2.5 text-right font-bold">Selected</th>
+                    <th className="px-3 py-2.5 text-right font-bold">Offered</th>
                     <th className="px-3 py-2.5 text-right font-bold">Joined</th>
                     <th className="px-3 py-2.5 text-right font-bold">Billed</th>
+                    <th className="px-3 py-2.5 text-right font-bold">Target</th>
+                    <th className="px-3 py-2.5 text-right font-bold">Achieved</th>
                     <th className="px-3 py-2.5 text-right font-bold">Strike Rate</th>
-                    <th className="px-3 py-2.5 text-right font-bold">Conversion</th>
                     <th className="px-3 py-2.5 text-center font-bold">Detail</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                  {rankedRecruiters.slice(0, 10).map((r, idx) => (
+                  {rankedRecruiters.slice((Math.min(leaderboardPage, Math.max(1, Math.ceil(rankedRecruiters.length / 10))) - 1) * 10, Math.min(leaderboardPage, Math.max(1, Math.ceil(rankedRecruiters.length / 10))) * 10).map((r, idx) => (
                     <tr
                       key={r.recruiterId}
                       className={`hover:bg-slate-50 dark:hover:bg-slate-800/40 ${
@@ -707,14 +685,11 @@ export function ManagerPerformanceClient({ userRole }: { userRole: string }) {
                           {r.employeeCode} · {r.teamName}
                         </div>
                       </td>
-                      <td className="px-3 py-2.5 text-right text-slate-600 tabular-nums">
-                        {r.assignedTarget}
+                      <td className="px-3 py-2.5 text-right font-semibold tabular-nums">
+                        {r.sourced}
                       </td>
-                      <td className="px-3 py-2.5 text-right font-extrabold text-[#102840] dark:text-white tabular-nums">
-                        {r.achieved}
-                      </td>
-                      <td className="px-3 py-2.5 text-right font-bold text-stanco-navy dark:text-stanco-gold tabular-nums">
-                        {r.targetAchievementPct !== null ? `${r.targetAchievementPct}%` : "N/A"}
+                      <td className="px-3 py-2.5 text-right text-sky-700 tabular-nums">
+                        {r.submitted ?? 0}
                       </td>
                       <td className="px-3 py-2.5 text-right text-sky-600 tabular-nums">
                         {r.interviewed}
@@ -722,17 +697,23 @@ export function ManagerPerformanceClient({ userRole }: { userRole: string }) {
                       <td className="px-3 py-2.5 text-right text-indigo-600 tabular-nums">
                         {r.toBeJoined}
                       </td>
+                      <td className="px-3 py-2.5 text-right text-violet-600 tabular-nums">
+                        {r.offered ?? 0}
+                      </td>
                       <td className="px-3 py-2.5 text-right font-semibold text-emerald-600 tabular-nums">
                         {r.joined}
                       </td>
                       <td className="px-3 py-2.5 text-right font-semibold text-amber-600 tabular-nums">
                         {r.billed}
                       </td>
+                      <td className="px-3 py-2.5 text-right text-slate-600 tabular-nums font-semibold">
+                        {r.assignedTarget}
+                      </td>
+                      <td className="px-3 py-2.5 text-right font-extrabold text-[#102840] dark:text-white tabular-nums">
+                        {r.joined}
+                      </td>
                       <td className="px-3 py-2.5 text-right font-bold text-violet-600 dark:text-violet-400 tabular-nums">
                         {r.strikeRatePct}%
-                      </td>
-                      <td className="px-3 py-2.5 text-right font-semibold text-emerald-600 tabular-nums">
-                        {r.recruitmentConversionPct !== null ? `${r.recruitmentConversionPct}%` : "0%"}
                       </td>
                       <td className="px-3 py-2.5 text-center">
                         <button
@@ -749,6 +730,11 @@ export function ManagerPerformanceClient({ userRole }: { userRole: string }) {
                 </tbody>
               </table>
             </div>
+            <TablePagination
+              page={leaderboardPage}
+              totalItems={rankedRecruiters.length}
+              onPageChange={setLeaderboardPage}
+            />
           </div>
         </>
       )}
@@ -899,12 +885,22 @@ export function ManagerPerformanceClient({ userRole }: { userRole: string }) {
         </div>
       )}
 
+      <ExportPreviewModal
+        preview={exportPreview}
+        onClose={() => setExportPreview(null)}
+        onConfirmDownload={(fmt) => {
+          setExportPreview(null);
+          handleExport(fmt);
+        }}
+      />
+
       <ReportBuilderModal
         open={reportOpen}
         onClose={() => setReportOpen(false)}
         defaultSource="recruiter_performance"
         userRole={userRole}
       />
+      <StatDrilldownModal data={drilldown} onClose={() => setDrilldown(null)} />
     </div>
   );
 }

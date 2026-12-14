@@ -13,6 +13,12 @@ export interface ParsedCvFields {
   qualification: string;
 }
 
+export interface CvParseScore {
+  score: number; // 0 - 100
+  grade: "High" | "Medium" | "Low";
+  issues: string[];
+}
+
 function fallbackExtractPdfText(buffer: Buffer): string {
   const latin = buffer.toString("latin1");
   const chunks: string[] = [];
@@ -84,13 +90,23 @@ export async function extractTextFromCv(
 }
 
 const HEADING_BLACKLIST =
-  /^(resume|curriculum\s*vitae|cv|bio[\s-]*data|profile|personal\s*(details|information)|contact(\s*details)?|career\s*objective|objective|summary|experience|education|skills|declaration|page\s*\d+)$/i;
+  /^(resume|curriculum\s*vitae|cv|bio[\s-]*data|profile|personal\s*(details|information)|contact(\s*details)?|career\s*objective|objective|summary|experience|work\s*experience|education|academic|skills|technical\s*skills|strengths|languages|projects?|achievements|certifications?|roles\s*(and|&)\s*responsibilit(y|ies)|declaration|references|page\s*\d+|set|etc|and|the|for|with|from|gmail|yahoo|outlook|english|tamil|hindi|telugu|malayalam|kannada)$/i;
+
+const NON_NAME_WORDS = /\b(looking|forward|concern|improve|skills|learn|grow|organizational|goals|seeking|challenge|position|reputed|organization|career|valuable|objective|experience|responsibilit|declaration|hereby|declare|knowledge|belief|street|road|nagar|colony|chennai|madurai|coimbatore|bangalore|bengaluru|hyderabad|engineering|aeronautical|mechanical|computer|science|technology|university|college|school|private|limited|ltd|pvt|airlines|airport|customer|support|trainee|recruiter|coordinator|planner|outlook|research|decision|maker|time|management|strategic)\b/i;
 
 function titleCaseName(raw: string): string {
-  return raw
-    .trim()
+  const cleaned = raw
+    .replace(/[()]/g, " ")
     .replace(/\s+/g, " ")
+    .trim();
+  // Handle concatenated uppercase name with trailing initial like "BHARATHKUMARP" -> "BHARATHKUMAR P"
+  const spaced = /^[A-Z]{6,}[A-Z]$/.test(cleaned)
+    ? `${cleaned.slice(0, -1)} ${cleaned.slice(-1)}`
+    : cleaned.replace(/\.([A-Za-z])$/, " $1");
+
+  return spaced
     .split(" ")
+    .filter(Boolean)
     .map((part) => {
       if (part.length <= 2 && /^[a-zA-Z.]+$/.test(part)) return part.toUpperCase();
       return part.charAt(0).toUpperCase() + part.slice(1).toLowerCase();
@@ -98,32 +114,79 @@ function titleCaseName(raw: string): string {
     .join(" ");
 }
 
+function isLikelyNameLine(raw: string): boolean {
+  const cleaned = raw.replace(/[|•]/g, " ").replace(/[()]/g, "").trim();
+  if (!cleaned || cleaned.length < 3 || cleaned.length > 50) return false;
+  if (HEADING_BLACKLIST.test(cleaned)) return false;
+  if (NON_NAME_WORDS.test(cleaned)) return false;
+  if (/@|http|www\.|\d/i.test(cleaned)) return false;
+  if (/^[•✓\-*]/.test(raw.trim())) return false;
+  if (!/^[a-zA-Z][a-zA-Z.\s'-]{2,48}$/.test(cleaned)) return false;
+  const words = cleaned.split(/\s+/).filter(Boolean);
+  if (words.length < 1 || words.length > 4) return false;
+  // Reject single lowercase word fragments like "set"
+  if (words.length === 1 && !/^[A-Z][A-Z.]{3,}$/.test(cleaned) && words[0].length < 5) {
+    return false;
+  }
+  if (words.length === 1 && /^[a-z]+$/.test(cleaned)) return false;
+  return true;
+}
+
 function extractName(lines: string[]): string {
   // 1. Explicit "Name: ..." label
-  for (const line of lines.slice(0, 25)) {
+  for (const line of lines.slice(0, 40)) {
     const m = line.match(/^(?:full\s*name|candidate\s*name|name)\s*[:\-]\s*(.+)$/i);
     if (m && m[1]) {
       const candidate = m[1].replace(/[|•,].*$/, "").trim();
-      if (candidate.length >= 2 && candidate.length <= 60 && !/\d/.test(candidate)) {
+      if (isLikelyNameLine(candidate)) {
         return titleCaseName(candidate);
       }
     }
   }
 
-  // 2. First clean alphabetic header line near top of resume
-  for (const line of lines.slice(0, 10)) {
-    const cleaned = line.replace(/[|•].*$/, "").trim();
-    if (!cleaned || cleaned.length < 3 || cleaned.length > 50) continue;
-    if (HEADING_BLACKLIST.test(cleaned)) continue;
-    if (/@|http|www\.|\d{3,}/i.test(cleaned)) continue;
-    if (/^[a-zA-Z][a-zA-Z.\s'-]{1,48}$/.test(cleaned)) {
-      const words = cleaned.split(/\s+/).filter(Boolean);
-      if (words.length >= 1 && words.length <= 4) {
-        return titleCaseName(cleaned);
+  // 2. Signature under Declaration (e.g., "(BHARATHKUMAR.P)" near the end)
+  let signatureCandidate = "";
+  for (let i = Math.max(0, lines.length - 8); i < lines.length; i++) {
+    const raw = lines[i].trim();
+    const sigMatch = raw.match(/^\(?([A-Z][A-Z.\s]{3,40})\)?$/);
+    if (sigMatch && isLikelyNameLine(sigMatch[1])) {
+      signatureCandidate = titleCaseName(sigMatch[1]);
+    }
+  }
+
+  // 3. Contact-anchored search: look near the first phone number or email (handles 2-column PDFs)
+  const contactIdx = lines.findIndex(
+    (l) => /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/.test(l) || /(?:\+91[\s.-]?)?[6-9]\d{9}/.test(l)
+  );
+  if (contactIdx >= 0) {
+    const start = Math.max(0, contactIdx - 6);
+    const end = Math.min(lines.length, contactIdx + 3);
+    for (let i = start; i < end; i++) {
+      const candidate = lines[i].replace(/[|•].*$/, "").trim();
+      if (isLikelyNameLine(candidate)) {
+        const formatted = titleCaseName(candidate);
+        // Prefer signature formatting if both refer to the same person (e.g. BHARATHKUMAR.P vs BHARATHKUMARP)
+        if (
+          signatureCandidate &&
+          signatureCandidate.replace(/[\s.]/g, "").toLowerCase() ===
+            formatted.replace(/[\s.]/g, "").toLowerCase()
+        ) {
+          return signatureCandidate;
+        }
+        return formatted;
       }
     }
   }
 
+  // 4. Top-of-resume fallback (first 15 lines)
+  for (const line of lines.slice(0, 15)) {
+    const cleaned = line.replace(/[|•].*$/, "").trim();
+    if (isLikelyNameLine(cleaned)) {
+      return titleCaseName(cleaned);
+    }
+  }
+
+  if (signatureCandidate) return signatureCandidate;
   return "";
 }
 
@@ -211,8 +274,30 @@ function extractAge(text: string): string {
   return "";
 }
 
+const MONTH_MAP: Record<string, number> = {
+  jan: 0, january: 0,
+  feb: 1, february: 1,
+  mar: 2, march: 2,
+  apr: 3, april: 3,
+  may: 4,
+  jun: 5, june: 5,
+  jul: 6, july: 6,
+  aug: 7, august: 7,
+  sep: 8, sept: 8, september: 8,
+  oct: 9, october: 9,
+  nov: 10, november: 10,
+  dec: 11, december: 11,
+};
+
+function parseMonthYearToken(monthStr: string, yearStr: string): number | null {
+  const m = MONTH_MAP[monthStr.toLowerCase()];
+  const y = Number(yearStr);
+  if (m === undefined || !Number.isInteger(y) || y < 1980 || y > 2035) return null;
+  return y * 12 + m;
+}
+
 function extractExperienceYears(text: string): string {
-  // Explicit "X years Y months" or "X.5 years"
+  // 1. Explicit "X years Y months" or "X.5 years"
   const ym = text.match(
     /(?:total\s*)?(?:work\s*)?experience\s*[:\-]?\s*(\d{1,2})(?:\.(\d))?\s*(?:\+)?\s*(?:years?|yrs?)(?:\s*(?:and\s*)?(\d{1,2})\s*(?:months?|mos?))?/i
   );
@@ -230,6 +315,40 @@ function extractExperienceYears(text: string): string {
     if (n >= 0 && n <= 50) return String(Math.round(n * 2) / 2);
   }
 
+  // 2. Employment date ranges: "June2022–August 2024", "March2022-May2022", "Aug 2021 - Present"
+  const intervals: Array<[number, number]> = [];
+  const now = new Date();
+  const currentMonthIdx = now.getFullYear() * 12 + now.getMonth();
+  const monthPat = "(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t|tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)";
+  const rangeRegex = new RegExp(
+    `(${monthPat})\\s*['’]?\\s*(\\d{4})\\s*(?:-|–|—|to)\\s*(?:(${monthPat})\\s*['’]?\\s*(\\d{4})|(present|current|till\\s*date|now))`,
+    "gi"
+  );
+  let rm: RegExpExecArray | null;
+  while ((rm = rangeRegex.exec(text)) !== null) {
+    const start = parseMonthYearToken(rm[1], rm[2]);
+    const end = rm[5] ? currentMonthIdx : parseMonthYearToken(rm[3], rm[4]);
+    if (start !== null && end !== null && end >= start && end - start <= 50 * 12) {
+      intervals.push([start, end + 1]); // inclusive of end month
+    }
+  }
+
+  if (intervals.length > 0) {
+    intervals.sort((a, b) => a[0] - b[0]);
+    const merged: Array<[number, number]> = [intervals[0]];
+    for (let i = 1; i < intervals.length; i++) {
+      const prev = merged[merged.length - 1];
+      if (intervals[i][0] <= prev[1]) {
+        prev[1] = Math.max(prev[1], intervals[i][1]);
+      } else {
+        merged.push(intervals[i]);
+      }
+    }
+    const totalMonths = merged.reduce((sum, [s, e]) => sum + (e - s), 0);
+    const totalYears = Math.min(50, Math.round((totalMonths / 12) * 2) / 2);
+    return String(totalYears);
+  }
+
   if (/\bfresher\b/i.test(text)) {
     return "0";
   }
@@ -240,17 +359,17 @@ function extractExperienceYears(text: string): string {
 function extractQualification(text: string): string {
   const patterns: Array<[RegExp, string]> = [
     [/\bM\.?\s*Tech\b/i, "M.Tech"],
-    [/\bM\.?\s*E\.?\b/i, "M.E"],
+    [/\b(?:M\.E\.?|M\s+E)\b/, "M.E"],
     [/\bM\.?\s*B\.?\s*A\.?\b/i, "MBA"],
     [/\bM\.?\s*C\.?\s*A\.?\b/i, "MCA"],
     [/\bM\.?\s*Sc\.?\b/i, "M.Sc"],
     [/\bB\.?\s*Tech\b/i, "B.Tech"],
-    [/\bB\.?\s*E\.?\b/i, "B.E"],
+    [/\b(?:B\.E\.?|B\s+E)\b/, "B.E"],
     [/\bB\.?\s*Sc\.?\b/i, "B.Sc"],
     [/\bB\.?\s*Com\.?\b/i, "B.Com"],
     [/\bB\.?\s*B\.?\s*A\.?\b/i, "BBA"],
     [/\bB\.?\s*C\.?\s*A\.?\b/i, "BCA"],
-    [/\bB\.?\s*A\.?\b/i, "B.A"],
+    [/\b(?:B\.A\.?|B\s+A)\b/, "B.A"],
     [/\b(?:Diploma|Polytechnic)\b/i, "Diploma"],
     [/\bI\.?\s*T\.?\s*I\.?\b/i, "ITI"],
     [/\b(?:HSC|12th|Higher\s*Secondary)\b/i, "HSC / 12th"],
@@ -273,12 +392,36 @@ function extractAddress(lines: string[]): string {
       let addr = m[1].trim();
       if (!addr && lines[i + 1]) {
         addr = lines[i + 1].trim();
-      } else if (addr.length < 25 && lines[i + 1] && !/^(email|phone|mobile|dob|gender)/i.test(lines[i + 1])) {
+      } else if (addr.length < 30 && lines[i + 1] && !/^(email|phone|mobile|dob|gender)/i.test(lines[i + 1])) {
         addr = `${addr}, ${lines[i + 1].trim()}`;
       }
       if (addr.length >= 3) {
         return addr.slice(0, 200);
       }
+    }
+  }
+
+  // Door/Street/Locality pattern (e.g., "#42/29 Anthony Pillai Street, East" + "Tambaram, Chennai 59.")
+  const streetHint =
+    /^(?:#\s*\d+|no\.?\s*\d+|plot\s*no|door\s*no|flat\s*no|\d+\/\d+)|\b(?:street|st\.|road|rd\.|nagar|colony|avenue|layout|cross|main|taluk|district)\b/i;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i].trim();
+    if (!line || line.length > 120 || /@|http|www\.|^[•✓\-*]/i.test(line)) continue;
+    if (streetHint.test(line)) {
+      let addr = line;
+      const next = lines[i + 1]?.trim() || "";
+      if (
+        next &&
+        next.length <= 60 &&
+        !/@|http|^[•✓\-*]/i.test(next) &&
+        !/^(strengths|skills|languages|objective|experience|education|declaration|email|phone|mobile)/i.test(next) &&
+        (/(?:chennai|tambaram|coimbatore|madurai|bangalore|bengaluru|hyderabad|hosur|tamil\s*nadu|karnataka|kerala|\d{2,6}\.?$)/i.test(next) ||
+          line.endsWith(",") ||
+          line.length < 45)
+      ) {
+        addr = `${addr}${addr.endsWith(",") ? " " : " "}${next}`.replace(/\s+/g, " ");
+      }
+      return addr.slice(0, 200);
     }
   }
 
@@ -290,6 +433,66 @@ function extractAddress(lines: string[]): string {
   }
 
   return "";
+}
+
+export function scoreCvParse(fields: ParsedCvFields, rawText: string): CvParseScore {
+  let score = 0;
+  const issues: string[] = [];
+
+  // Name (25 pts)
+  if (fields.fullName && fields.fullName.trim().length >= 4 && !/^(set|the|and|for)$/i.test(fields.fullName.trim())) {
+    score += 25;
+  } else if (fields.fullName) {
+    score += 10;
+    issues.push("Candidate Name looks uncertain — please verify");
+  } else {
+    issues.push("Candidate Name not detected");
+  }
+
+  // Mobile (20 pts)
+  if (/^[6-9]\d{9}$/.test(fields.mobile)) {
+    score += 20;
+  } else {
+    issues.push("Mobile Number not detected");
+  }
+
+  // Email (15 pts)
+  if (fields.email && fields.email.includes("@")) {
+    score += 15;
+  } else {
+    issues.push("Email not detected");
+  }
+
+  // Qualification (15 pts)
+  if (fields.qualification) {
+    score += 15;
+  } else {
+    issues.push("Qualification not detected");
+  }
+
+  // Experience (15 pts)
+  if (fields.experienceYears !== "") {
+    score += 15;
+  } else {
+    issues.push("Experience years not detected");
+  }
+
+  // Address (10 pts)
+  if (fields.address && fields.address.length >= 6) {
+    score += 10;
+  } else {
+    issues.push("Address not detected");
+  }
+
+  if (rawText.trim().length < 80) {
+    score = Math.min(score, 40);
+    issues.unshift("Very little selectable text found in CV");
+  }
+
+  const grade: CvParseScore["grade"] =
+    score >= 80 ? "High" : score >= 50 ? "Medium" : "Low";
+
+  return { score, grade, issues };
 }
 
 export function parseCvText(rawText: string): ParsedCvFields {

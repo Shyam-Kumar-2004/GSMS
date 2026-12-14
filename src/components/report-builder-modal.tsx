@@ -169,7 +169,7 @@ export function ReportBuilderModal({
           <div className="flex items-center gap-2.5">
             <FileSpreadsheet className="w-5 h-5 text-stanco-gold" />
             <div>
-              <h2 className="text-base font-bold">Instant Report Generator</h2>
+              <h2 className="text-base font-bold">Generate Report</h2>
               <p className="text-xs text-slate-300">
                 Select data source, customize fields, preview records, and export to Excel or CSV
               </p>

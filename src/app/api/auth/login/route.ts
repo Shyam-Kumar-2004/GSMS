@@ -4,6 +4,7 @@ import {
   checkLoginRateLimit,
   clearFailedLogin,
   createSessionCookie,
+  createTwoFactorChallengeToken,
   getDefaultRouteForRole,
   logAudit,
   recordFailedLogin,
@@ -62,6 +63,20 @@ export async function POST(request: Request) {
     }
 
     clearFailedLogin(rateKey);
+
+    // If 2FA is enabled on this account, require TOTP verification before issuing session cookie
+    if (user.twoFactorEnabled && user.twoFactorSecret) {
+      const challengeToken = createTwoFactorChallengeToken(user.id, user.organizationId);
+      return NextResponse.json({
+        requiresTwoFactor: true,
+        challengeToken,
+        user: {
+          fullName: user.fullName,
+          email: user.email,
+        },
+      });
+    }
+
     await createSessionCookie(user.id, user.organizationId);
     await logAudit({
       organizationId: user.organizationId,
@@ -80,8 +95,11 @@ export async function POST(request: Request) {
         email: user.email,
         role: user.role,
         organizationName: user.organization.name,
+        mustResetPassword: user.mustResetPassword,
       },
-      redirectTo: getDefaultRouteForRole(user.role as UserRole),
+      redirectTo: user.mustResetPassword
+        ? "/first-login-setup"
+        : getDefaultRouteForRole(user.role as UserRole),
     });
   } catch (err) {
     console.error("Login error:", err);

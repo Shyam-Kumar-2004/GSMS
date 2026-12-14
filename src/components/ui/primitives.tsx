@@ -94,6 +94,7 @@ export function KpiCard({
   icon,
   tone = "navy",
   className,
+  onClick,
 }: {
   label: string;
   value: string | number;
@@ -101,6 +102,7 @@ export function KpiCard({
   icon: React.ReactNode;
   tone?: "navy" | "gold" | "emerald" | "sky" | "amber" | "rose";
   className?: string;
+  onClick?: () => void;
 }) {
   const toneStyles: Record<string, string> = {
     navy: "bg-[#102840]/10 text-[#102840] dark:bg-[#FFCB05]/15 dark:text-[#FFCB05]",
@@ -113,8 +115,22 @@ export function KpiCard({
 
   return (
     <div
+      role={onClick ? "button" : undefined}
+      tabIndex={onClick ? 0 : undefined}
+      onClick={onClick}
+      onKeyDown={
+        onClick
+          ? (e) => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                onClick();
+              }
+            }
+          : undefined
+      }
       className={cn(
-        "rounded-2xl bg-card p-3.5 shadow-card hover:shadow-float transition-shadow duration-200 flex items-center gap-3",
+        "rounded-2xl bg-card p-3.5 shadow-card hover:shadow-float transition-all duration-200 flex items-center gap-3",
+        onClick && "cursor-pointer hover:ring-2 hover:ring-[#FFCB05]/70 active:scale-[0.99]",
         className
       )}
     >

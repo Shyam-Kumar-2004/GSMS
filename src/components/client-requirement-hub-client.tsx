@@ -1,11 +1,14 @@
 "use client";
 
+import { HeaderProfileAvatar } from "./header-profile-avatar";
+
 import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   AlertTriangle,
   Briefcase,
   Building2,
+  Edit2,
   FileSpreadsheet,
   Plus,
   Users,
@@ -14,6 +17,7 @@ import {
 import { toast } from "sonner";
 import { AdvancedFilterBar } from "./advanced-filter-bar";
 import { ReportBuilderModal } from "./report-builder-modal";
+import { TablePagination } from "./table-pagination";
 import { applyFilterGroup, type FilterFieldDefinition, type FilterGroup } from "@/lib/filter-engine";
 
 interface ClientRow {
@@ -25,6 +29,7 @@ interface ClientRow {
   contactPerson: string;
   email: string;
   phone: string;
+  commercialTerms?: string;
   requirementsCount: number;
   candidatesCount: number;
   recruiters: Array<{ id: string; name: string; employeeCode: string }>;
@@ -77,10 +82,14 @@ export function ClientRequirementHubClient({
   const [search, setSearch] = useState("");
   const [filterGroup, setFilterGroup] = useState<FilterGroup>({ logic: "AND", conditions: [] });
   const [reportOpen, setReportOpen] = useState(false);
+  const [clientsPage, setClientsPage] = useState(1);
+  const [jobsPage, setJobsPage] = useState(1);
 
   // Modals
   const [addClientOpen, setAddClientOpen] = useState(false);
+  const [editingClientId, setEditingClientId] = useState<string | null>(null);
   const [addJobOpen, setAddJobOpen] = useState(false);
+  const [editingJobId, setEditingJobId] = useState<string | null>(null);
   const [allocClient, setAllocClient] = useState<ClientRow | null>(null);
   const [allocJob, setAllocJob] = useState<JobRow | null>(null);
   const [selectedRecIds, setSelectedRecIds] = useState<string[]>([]);
@@ -113,6 +122,7 @@ export function ClientRequirementHubClient({
     experience: "",
     deadline: "",
     priority: "MEDIUM",
+    status: "OPEN",
     description: "",
   });
   const [jRecruiterIds, setJRecruiterIds] = useState<string[]>([]);
@@ -306,22 +316,112 @@ export function ClientRequirementHubClient({
     return baseFilteredJobs;
   }, [baseFilteredJobs, kpiFilter, today]);
 
-  const handleCreateClient = async (e: React.FormEvent) => {
+  const openNewClientModal = () => {
+    setEditingClientId(null);
+    setClientCommercialFile(null);
+    setCForm({
+      name: "",
+      industry: "Manufacturing",
+      location: "Chennai",
+      status: "ACTIVE",
+      contactPerson: "",
+      email: "",
+      phone: "",
+      commercialTerms: "",
+    });
+    setAddClientOpen(true);
+  };
+
+  const openEditClientModal = (c: ClientRow) => {
+    setEditingClientId(c.id);
+    setClientCommercialFile(null);
+    setCForm({
+      name: c.name,
+      industry: c.industry || "Manufacturing",
+      location: c.location || "",
+      status: c.status || "ACTIVE",
+      contactPerson: c.contactPerson || "",
+      email: c.email || "",
+      phone: c.phone || "",
+      commercialTerms: c.commercialTerms || "",
+    });
+    setAddClientOpen(true);
+  };
+
+  const openNewJobModal = () => {
+    setEditingJobId(null);
+    setJdFile(null);
+    setJRecruiterIds([]);
+    setJVendorIds([]);
+    setJForm({
+      clientId: clients[0]?.id || "",
+      title: "",
+      department: "",
+      location: "",
+      openings: "5",
+      salary: "",
+      employeeBenefits: "",
+      qualification: "",
+      experience: "",
+      deadline: "",
+      priority: "MEDIUM",
+      status: "OPEN",
+      description: "",
+    });
+    setAddJobOpen(true);
+  };
+
+  const openEditJobModal = (j: JobRow) => {
+    setEditingJobId(j.id);
+    setJdFile(null);
+    setJRecruiterIds(j.recruiters.map((r) => r.id));
+    setJVendorIds(j.vendors.map((v) => v.id));
+    setJForm({
+      clientId: j.clientId,
+      title: j.title,
+      department: j.department || "",
+      location: j.location || "",
+      openings: String(j.openings || 1),
+      salary: j.salary || "",
+      employeeBenefits: j.employeeBenefits || "",
+      qualification: j.qualification || "",
+      experience: j.experience || "",
+      deadline: j.deadline || "",
+      priority: j.priority || "MEDIUM",
+      status: j.status || "OPEN",
+      description: "",
+    });
+    setAddJobOpen(true);
+  };
+
+  const handleSaveClient = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaving(true);
     try {
-      const fd = new FormData();
-      Object.entries(cForm).forEach(([k, v]) => fd.append(k, v));
-      if (clientCommercialFile) fd.append("commercialFile", clientCommercialFile);
+      if (editingClientId) {
+        const res = await fetch(`/api/clients/${editingClientId}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(cForm),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Could not update client.");
+        toast.success("Client updated successfully.");
+      } else {
+        const fd = new FormData();
+        Object.entries(cForm).forEach(([k, v]) => fd.append(k, v));
+        if (clientCommercialFile) fd.append("commercialFile", clientCommercialFile);
 
-      const res = await fetch("/api/clients", {
-        method: "POST",
-        body: fd,
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Could not create client.");
-      toast.success("Client onboarded successfully.");
+        const res = await fetch("/api/clients", {
+          method: "POST",
+          body: fd,
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Could not create client.");
+        toast.success("Client onboarded successfully.");
+      }
       setAddClientOpen(false);
+      setEditingClientId(null);
       setClientCommercialFile(null);
       setCForm({
         name: "",
@@ -335,13 +435,13 @@ export function ClientRequirementHubClient({
       });
       router.refresh();
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Failed to onboard client.");
+      toast.error(err instanceof Error ? err.message : "Failed to save client.");
     } finally {
       setSaving(false);
     }
   };
 
-  const handleCreateJob = async (e: React.FormEvent) => {
+  const handleSaveJob = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!jForm.clientId || !jForm.title.trim()) {
       return toast.error("Client and Role Title are required.");
@@ -353,17 +453,26 @@ export function ClientRequirementHubClient({
       fd.append("recruiterIds", JSON.stringify(jRecruiterIds));
       fd.append("vendorIds", JSON.stringify(jVendorIds));
       if (jdFile) fd.append("jdImage", jdFile);
-      const res = await fetch("/api/jobs", { method: "POST", body: fd });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Could not create job requirement.");
-      toast.success(`Job Requirement ${data.job?.jobCode || ""} created.`);
+
+      if (editingJobId) {
+        const res = await fetch(`/api/jobs/${editingJobId}`, { method: "PATCH", body: fd });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Could not update job requirement.");
+        toast.success(`Job Requirement ${data.job?.jobCode || ""} updated.`);
+      } else {
+        const res = await fetch("/api/jobs", { method: "POST", body: fd });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Could not create job requirement.");
+        toast.success(`Job Requirement ${data.job?.jobCode || ""} created.`);
+      }
       setAddJobOpen(false);
+      setEditingJobId(null);
       setJdFile(null);
       setJRecruiterIds([]);
       setJVendorIds([]);
       router.refresh();
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Failed to create requirement.");
+      toast.error(err instanceof Error ? err.message : "Failed to save requirement.");
     } finally {
       setSaving(false);
     }
@@ -445,34 +554,34 @@ export function ClientRequirementHubClient({
   return (
     <div className="space-y-5">
       {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-extrabold text-stanco-navy dark:text-white flex items-center gap-2.5">
-            <Briefcase className="w-6 h-6 text-stanco-gold" />
-            Client &amp; Requirement Management
-          </h1>
-          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-            Unified Client Onboarding, Job Requirements with Deadlines &amp; Multi-Recruiter / Approved Vendor Allocations
-          </p>
+      <div className="rounded-2xl bg-gradient-to-r from-[#102840] via-[#133252] to-[#1a3f66] text-white px-5 py-4 shadow-md border border-[#1e4976]/40 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <HeaderProfileAvatar />
+          <div>
+            <h1 className="text-2xl font-extrabold text-white">Client Hub</h1>
+            <p className="text-xs text-slate-300 mt-0.5">
+              Client Onboarding, Job Mandates, SLA Deadlines &amp; Recruiter / Empaneled Vendor Allocations
+            </p>
+          </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {canEdit && (
             <>
               <button
                 type="button"
-                onClick={() => setAddClientOpen(true)}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold rounded-xl bg-stanco-navy text-white hover:bg-stanco-navy/90"
+                onClick={openNewClientModal}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold rounded-xl bg-white/10 text-white border border-white/20 hover:bg-white/20 transition cursor-pointer"
               >
-                <Plus className="w-3.5 h-3.5 text-stanco-gold" />
+                <Plus className="w-3.5 h-3.5 text-[#FFCB05]" />
                 Onboard Client
               </button>
               <button
                 type="button"
-                onClick={() => setAddJobOpen(true)}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold rounded-xl bg-stanco-gold text-stanco-navy hover:bg-amber-400"
+                onClick={openNewJobModal}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold rounded-xl bg-[#FFCB05] text-[#102840] hover:bg-amber-300 transition cursor-pointer"
               >
                 <Plus className="w-3.5 h-3.5" />
-                Add Job Requirement
+                Add Requisition
               </button>
             </>
           )}
@@ -501,7 +610,7 @@ export function ClientRequirementHubClient({
           {
             key: "ALL_REQS",
             targetSection: "requirements",
-            label: "Total Requirements",
+            label: "Total Requisitions",
             value: totalReqs,
             border: "border-2 border-[#102840] dark:border-[#FFCB05]/70",
             tone: "text-[#102840] dark:text-white",
@@ -509,7 +618,7 @@ export function ClientRequirementHubClient({
           {
             key: "OPEN_REQS",
             targetSection: "requirements",
-            label: "Open Requirements",
+            label: "Open Mandates",
             value: openReqs,
             border: "border-2 border-[#FFCB05]",
             tone: "text-[#102840] dark:text-[#FFCB05]",
@@ -517,7 +626,7 @@ export function ClientRequirementHubClient({
           {
             key: "CLOSED_REQS",
             targetSection: "requirements",
-            label: "Closed Requirements",
+            label: "Fulfilled / Closed",
             value: closedReqs,
             border: "border-2 border-[#102840] dark:border-[#FFCB05]/70",
             tone: "text-[#102840] dark:text-white",
@@ -525,7 +634,7 @@ export function ClientRequirementHubClient({
           {
             key: "OVERDUE_REQS",
             targetSection: "requirements",
-            label: "Overdue Requirements",
+            label: "SLA Overdue",
             value: overdueReqs,
             border: "border-2 border-[#FFCB05]",
             tone: "text-[#102840] dark:text-[#FFCB05]",
@@ -617,15 +726,15 @@ export function ClientRequirementHubClient({
                   <th className="px-3 py-2.5 text-left font-bold">Location</th>
                   <th className="px-3 py-2.5 text-left font-bold">Contact</th>
                   <th className="px-3 py-2.5 text-left font-bold">Assigned Recruiters</th>
-                  <th className="px-3 py-2.5 text-left font-bold">Assigned Approved Vendors</th>
+                  <th className="px-3 py-2.5 text-left font-bold">Empaneled Vendors</th>
                   <th className="px-3 py-2.5 text-right font-bold">Reqs</th>
                   <th className="px-3 py-2.5 text-right font-bold">Sourced</th>
                   <th className="px-3 py-2.5 text-left font-bold">Status</th>
-                  {canEdit && <th className="px-3 py-2.5 text-center font-bold">Allocate</th>}
+                  {canEdit && <th className="px-3 py-2.5 text-center font-bold">Actions</th>}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                {filteredClients.slice(0, 10).map((c) => (
+                {filteredClients.slice((Math.min(clientsPage, Math.max(1, Math.ceil(filteredClients.length / 10))) - 1) * 10, Math.min(clientsPage, Math.max(1, Math.ceil(filteredClients.length / 10))) * 10).map((c) => (
                   <tr key={c.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
                     <td className="px-3 py-2.5">
                       <div className="font-bold text-slate-800 dark:text-slate-100">{c.name}</div>
@@ -685,24 +794,40 @@ export function ClientRequirementHubClient({
                     </td>
                     {canEdit && (
                       <td className="px-3 py-2.5 text-center">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setAllocClient(c);
-                            setSelectedRecIds(c.recruiters.map((r) => r.id));
-                            setSelectedVenIds(c.vendors.map((v) => v.id));
-                          }}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-stanco-navy hover:text-white font-semibold"
-                        >
-                          <Users className="w-3 h-3" />
-                          Assign
-                        </button>
+                        <div className="inline-flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => openEditClientModal(c)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-[#FFCB05] hover:text-[#102840] font-semibold"
+                            title="Edit Client"
+                          >
+                            <Edit2 className="w-3 h-3" />
+                            Edit
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setAllocClient(c);
+                              setSelectedRecIds(c.recruiters.map((r) => r.id));
+                              setSelectedVenIds(c.vendors.map((v) => v.id));
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-stanco-navy hover:text-white font-semibold"
+                          >
+                            <Users className="w-3 h-3" />
+                            Assign
+                          </button>
+                        </div>
                       </td>
                     )}
                   </tr>
                 ))}
               </tbody>
             </table>
+            <TablePagination
+              page={clientsPage}
+              totalItems={filteredClients.length}
+              onPageChange={setClientsPage}
+            />
           </div>
         ) : (
           <div className="overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-800">
@@ -715,11 +840,11 @@ export function ClientRequirementHubClient({
                   <th className="px-3 py-2.5 text-right font-bold">Openings</th>
                   <th className="px-3 py-2.5 text-left font-bold">Deadline</th>
                   <th className="px-3 py-2.5 text-left font-bold">Assigned Team &amp; Vendors</th>
-                  {canEdit && <th className="px-3 py-2.5 text-center font-bold">Allocate</th>}
+                  {canEdit && <th className="px-3 py-2.5 text-center font-bold">Actions</th>}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                {filteredJobs.slice(0, 10).map((j) => {
+                {filteredJobs.slice((Math.min(jobsPage, Math.max(1, Math.ceil(filteredJobs.length / 10))) - 1) * 10, Math.min(jobsPage, Math.max(1, Math.ceil(filteredJobs.length / 10))) * 10).map((j) => {
                   const isOverdue = j.status === "OPEN" && Boolean(j.deadline && j.deadline < today);
                   return (
                     <tr
@@ -785,18 +910,29 @@ export function ClientRequirementHubClient({
                       </td>
                       {canEdit && (
                         <td className="px-3 py-2.5 text-center">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setAllocJob(j);
-                              setSelectedRecIds(j.recruiters.map((r) => r.id));
-                              setSelectedVenIds(j.vendors.map((v) => v.id));
-                            }}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-stanco-navy hover:text-white font-semibold"
-                          >
-                            <Users className="w-3 h-3" />
-                            Assign
-                          </button>
+                          <div className="inline-flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => openEditJobModal(j)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-[#FFCB05] hover:text-[#102840] font-semibold"
+                              title="Edit Job Requirement"
+                            >
+                              <Edit2 className="w-3 h-3" />
+                              Edit
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setAllocJob(j);
+                                setSelectedRecIds(j.recruiters.map((r) => r.id));
+                                setSelectedVenIds(j.vendors.map((v) => v.id));
+                              }}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-stanco-navy hover:text-white font-semibold"
+                            >
+                              <Users className="w-3 h-3" />
+                              Assign
+                            </button>
+                          </div>
                         </td>
                       )}
                     </tr>
@@ -804,6 +940,11 @@ export function ClientRequirementHubClient({
                 })}
               </tbody>
             </table>
+            <TablePagination
+              page={jobsPage}
+              totalItems={filteredJobs.length}
+              onPageChange={setJobsPage}
+            />
           </div>
         )}
       </div>
@@ -812,11 +953,11 @@ export function ClientRequirementHubClient({
       {addClientOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4">
           <form
-            onSubmit={handleCreateClient}
+            onSubmit={handleSaveClient}
             className="w-full max-w-lg rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 overflow-hidden shadow-2xl"
           >
             <div className="px-5 py-3.5 bg-stanco-navy text-white flex items-center justify-between">
-              <h3 className="text-sm font-bold">Onboard New Client</h3>
+              <h3 className="text-sm font-bold">{editingClientId ? "Edit Client" : "Onboard New Client"}</h3>
               <button type="button" onClick={() => setAddClientOpen(false)}>
                 <X className="w-4 h-4" />
               </button>
@@ -918,11 +1059,11 @@ export function ClientRequirementHubClient({
       {addJobOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4">
           <form
-            onSubmit={handleCreateJob}
+            onSubmit={handleSaveJob}
             className="w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-2xl"
           >
             <div className="px-5 py-3.5 bg-stanco-navy text-white flex items-center justify-between sticky top-0">
-              <h3 className="text-sm font-bold">Add Job Requirement</h3>
+              <h3 className="text-sm font-bold">{editingJobId ? "Edit Job Requirement" : "Add Job Requirement"}</h3>
               <button type="button" onClick={() => setAddJobOpen(false)}>
                 <X className="w-4 h-4" />
               </button>
@@ -1014,6 +1155,17 @@ export function ClientRequirementHubClient({
                 <option value="HIGH">Priority: High</option>
                 <option value="URGENT">Priority: Urgent</option>
               </select>
+              {editingJobId && (
+                <select
+                  value={jForm.status}
+                  onChange={(e) => setJForm({ ...jForm, status: e.target.value })}
+                  className="px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+                >
+                  <option value="OPEN">Status: Open</option>
+                  <option value="ON_HOLD">Status: On Hold</option>
+                  <option value="CLOSED">Status: Closed</option>
+                </select>
+              )}
               <div className="sm:col-span-2">
                 <label className="block text-[10.5px] font-bold text-slate-500 mb-1">
                   JD Image / PDF Attachment (Optional)

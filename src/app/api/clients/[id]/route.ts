@@ -50,7 +50,7 @@ export async function PATCH(
   request: Request,
   context: { params: Promise<{ id: string }> }
 ) {
-  const auth = await requireApiUser(["MANAGER", "SUPER_ADMIN"]);
+  const auth = await requireApiUser(["MANAGER", "BUSINESS_HEAD", "SUPER_ADMIN"]);
   if ("error" in auth) return auth.error;
   const { user } = auth;
   const { id } = await context.params;
@@ -60,12 +60,6 @@ export async function PATCH(
   });
   if (!existing) {
     return NextResponse.json({ error: "Client not found." }, { status: 404 });
-  }
-  if (user.role === "MANAGER" && existing.managerId !== user.managerId) {
-    return NextResponse.json(
-      { error: "You can only edit clients aligned to your account." },
-      { status: 403 }
-    );
   }
 
   try {

@@ -1,5 +1,8 @@
 "use client";
 
+import { TablePagination } from "./table-pagination";
+import { TargetSummaryCard } from "./target-summary-card";
+
 import React, { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
@@ -223,6 +226,9 @@ export function BusinessHeadAnalyticsClient({
 
   // Global Consolidated Filter State
   const [filterOpen, setFilterOpen] = useState(false);
+  const [clientsPage, setClientsPage] = useState(1);
+  const [recruitersPage, setRecruitersPage] = useState(1);
+  const [joinersPage, setJoinersPage] = useState(1);
   const [draftPreset, setDraftPreset] = useState(activePreset || "today");
   const [draftYear, setDraftYear] = useState(selectedYear);
   const [draftStart, setDraftStart] = useState(startDate);
@@ -342,7 +348,7 @@ export function BusinessHeadAnalyticsClient({
         color: "bg-sky-600",
       },
       {
-        label: "To Be Joined",
+        label: "Selected",
         count: dynamicOverview.toBeJoined,
         pct: Math.round((dynamicOverview.toBeJoined / maxVal) * 100),
         color: "bg-indigo-600",
@@ -452,7 +458,7 @@ export function BusinessHeadAnalyticsClient({
     let rows: Array<Array<string | number>> = [];
 
     if (section === "clients") {
-      headers = ["Client", "Location", "Open Reqs", "Openings", "Sourced", "Interviewed", "To Be Joined", "Joined", "Billed", "Conversion %", "Fill Rate %"];
+      headers = ["Client", "Location", "Open Reqs", "Openings", "Sourced", "Interviewed", "Selected", "Joined", "Billed", "Conversion %", "Fill Rate %"];
       rows = filteredClients.map((c) => [
         c.name,
         c.location,
@@ -497,7 +503,7 @@ export function BusinessHeadAnalyticsClient({
       rows = [
         ["Sourced", dynamicOverview.sourced, previousOverview.sourced],
         ["Interviewed", dynamicOverview.interviewed, previousOverview.interviewed],
-        ["To Be Joined", dynamicOverview.toBeJoined, previousOverview.toBeJoined],
+        ["Selected", dynamicOverview.toBeJoined, previousOverview.toBeJoined],
         ["Joined", dynamicOverview.joined, previousOverview.joined],
         ["Billed", dynamicOverview.billed, previousOverview.billed],
       ];
@@ -523,7 +529,7 @@ export function BusinessHeadAnalyticsClient({
   const periodComparisonChartData = [
     { metric: "Sourced", Current: dynamicOverview.sourced, Previous: previousOverview.sourced },
     { metric: "Interviewed", Current: dynamicOverview.interviewed, Previous: previousOverview.interviewed },
-    { metric: "To Be Joined", Current: dynamicOverview.toBeJoined, Previous: previousOverview.toBeJoined },
+    { metric: "Selected", Current: dynamicOverview.toBeJoined, Previous: previousOverview.toBeJoined },
     { metric: "Joined", Current: dynamicOverview.joined, Previous: previousOverview.joined },
     { metric: "Billed", Current: dynamicOverview.billed, Previous: previousOverview.billed },
   ];
@@ -617,15 +623,19 @@ export function BusinessHeadAnalyticsClient({
                         className="w-full px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
                       >
                         <option value="today">Today</option>
+                        <option value="yesterday">Yesterday</option>
                         <option value="this_week">This Week</option>
+                        <option value="last_week">Last Week</option>
                         <option value="this_month">This Month</option>
+                        <option value="last_month">Last Month</option>
                         <option value="this_quarter">This Quarter</option>
-                        <option value="this_year">This Year</option>
                         <option value="q1">Q1 (Jan–Mar)</option>
                         <option value="q2">Q2 (Apr–Jun)</option>
                         <option value="q3">Q3 (Jul–Sep)</option>
                         <option value="q4">Q4 (Oct–Dec)</option>
-                        <option value="custom">Custom Date Range</option>
+                        <option value="this_year">This Year</option>
+                        <option value="last_year">Last Year</option>
+                        <option value="custom">Custom Range</option>
                       </select>
                     </div>
                     <div>
@@ -808,7 +818,7 @@ export function BusinessHeadAnalyticsClient({
               accent="sky"
             />
             <ExecKpiCard
-              label="To Be Joined"
+              label="Selected"
               value={dynamicOverview.toBeJoined}
               delta={deltaPct(dynamicOverview.toBeJoined, previousOverview.toBeJoined)}
               icon={<Award className="w-4 h-4" />}
@@ -827,13 +837,6 @@ export function BusinessHeadAnalyticsClient({
               delta={deltaPct(dynamicOverview.billed, previousOverview.billed)}
               icon={<CheckCircle2 className="w-4 h-4" />}
               accent="emerald"
-            />
-            <ExecKpiCard
-              label="Joining Conversion"
-              value={`${dynamicOverview.joinConversionPct}%`}
-              subtext="Joined / Sourced"
-              icon={<Activity className="w-4 h-4" />}
-              accent="gold"
             />
             <ExecKpiCard
               label="Active Clients"
@@ -1066,10 +1069,9 @@ export function BusinessHeadAnalyticsClient({
                     <th className="px-3 py-3 text-right">Open Reqs</th>
                     <th className="px-3 py-3 text-right">Sourced</th>
                     <th className="px-3 py-3 text-right">Interviewed</th>
-                    <th className="px-3 py-3 text-right">To Be Joined</th>
+                    <th className="px-3 py-3 text-right">Selected</th>
                     <th className="px-3 py-3 text-right">Joined</th>
                     <th className="px-3 py-3 text-right">Billed</th>
-                    <th className="px-3 py-3 text-right">Conversion %</th>
                     <th className="px-4 py-3 text-left w-40">Fulfilment</th>
                   </tr>
                 </thead>
@@ -1085,7 +1087,7 @@ export function BusinessHeadAnalyticsClient({
                       </td>
                     </tr>
                   ) : (
-                    filteredClients.slice(0, 10).map((c) => (
+                    filteredClients.slice((Math.min(clientsPage, Math.max(1, Math.ceil(filteredClients.length / 10))) - 1) * 10, Math.min(clientsPage, Math.max(1, Math.ceil(filteredClients.length / 10))) * 10).map((c) => (
                       <tr
                         key={c.id}
                         onClick={() => setSelectedClient(c)}
@@ -1109,9 +1111,6 @@ export function BusinessHeadAnalyticsClient({
                         <td className="px-3 py-2.5 text-right tabular-nums text-amber-600 font-bold">
                           {c.billed}
                         </td>
-                        <td className="px-3 py-2.5 text-right tabular-nums font-bold">
-                          {c.joinConversionPct}%
-                        </td>
                         <td className="px-4 py-2.5">
                           <div className="flex items-center gap-2">
                             <ProgressBar pct={c.fillRatePct} />
@@ -1125,6 +1124,11 @@ export function BusinessHeadAnalyticsClient({
                   )}
                 </tbody>
               </table>
+              <TablePagination
+                page={clientsPage}
+                totalItems={filteredClients.length}
+                onPageChange={setClientsPage}
+              />
             </div>
           </Card>
         </div>
@@ -1237,12 +1241,11 @@ export function BusinessHeadAnalyticsClient({
                     <th className="px-3 py-3 text-right">Interviewed</th>
                     <th className="px-3 py-3 text-right">Joined</th>
                     <th className="px-3 py-3 text-right">Billed</th>
-                    <th className="px-3 py-3 text-right">Conversion</th>
                     <th className="px-4 py-3 text-left w-40">Target Achievement</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border">
-                  {filteredRecruiters.slice(0, 10).map((r, idx) => {
+                  {filteredRecruiters.slice((Math.min(recruitersPage, Math.max(1, Math.ceil(filteredRecruiters.length / 10))) - 1) * 10, Math.min(recruitersPage, Math.max(1, Math.ceil(filteredRecruiters.length / 10))) * 10).map((r, idx) => {
                     const initials = r.name
                       .split(" ")
                       .map((p) => p[0])
@@ -1296,9 +1299,6 @@ export function BusinessHeadAnalyticsClient({
                         <td className="px-3 py-2.5 text-right tabular-nums font-bold text-amber-600">
                           {r.billed}
                         </td>
-                        <td className="px-3 py-2.5 text-right tabular-nums font-semibold">
-                          {r.joinRatePct}%
-                        </td>
                         <td className="px-4 py-2.5">
                           <div className="flex items-center gap-2">
                             <ProgressBar pct={r.achievementPct} />
@@ -1312,6 +1312,11 @@ export function BusinessHeadAnalyticsClient({
                   })}
                 </tbody>
               </table>
+              <TablePagination
+                page={recruitersPage}
+                totalItems={filteredRecruiters.length}
+                onPageChange={setRecruitersPage}
+              />
             </div>
           </Card>
         </div>
@@ -1386,7 +1391,7 @@ export function BusinessHeadAnalyticsClient({
                   accent="sky"
                 />
                 <ExecKpiCard
-                  label="To Be Joined"
+                  label="Selected"
                   value={monitoredRecruiter.toBeJoined}
                   icon={<Award className="w-4 h-4" />}
                   accent="gold"
@@ -1400,16 +1405,9 @@ export function BusinessHeadAnalyticsClient({
                 <ExecKpiCard
                   label="Target Attainment"
                   value={`${monitoredRecruiter.achievementPct}%`}
-                  subtext="Weekly / Period"
+                  subtext="Monthly / Period"
                   icon={<Target className="w-4 h-4" />}
                   accent="gold"
-                />
-                <ExecKpiCard
-                  label="Joining Conversion"
-                  value={`${monitoredRecruiter.joinRatePct}%`}
-                  subtext="Joined / Sourced"
-                  icon={<Activity className="w-4 h-4" />}
-                  accent="emerald"
                 />
               </div>
 
@@ -1508,7 +1506,7 @@ export function BusinessHeadAnalyticsClient({
                         <th className="px-4 py-2.5 text-left text-[#FFCB05]">Date</th>
                         <th className="px-3 py-2.5 text-right">Sourced</th>
                         <th className="px-3 py-2.5 text-right">Interviewed</th>
-                        <th className="px-3 py-2.5 text-right">To Be Joined</th>
+                        <th className="px-3 py-2.5 text-right">Selected</th>
                         <th className="px-3 py-2.5 text-right">Joined</th>
                         <th className="px-4 py-2.5 text-right">Billed</th>
                       </tr>
@@ -1568,7 +1566,7 @@ export function BusinessHeadAnalyticsClient({
               accent="sky"
             />
             <ExecKpiCard
-              label="Pending To Be Joined"
+              label="Pending Selected"
               value={filteredUpcomingJoiners.length}
               icon={<Clock className="w-4 h-4" />}
               accent="gold"
@@ -1765,7 +1763,7 @@ export function BusinessHeadAnalyticsClient({
                       </td>
                     </tr>
                   ) : (
-                    filteredRecentJoiners.slice(0, 10).map((j) => (
+                    filteredRecentJoiners.slice((Math.min(joinersPage, Math.max(1, Math.ceil(filteredRecentJoiners.length / 10))) - 1) * 10, Math.min(joinersPage, Math.max(1, Math.ceil(filteredRecentJoiners.length / 10))) * 10).map((j) => (
                       <tr key={j.id} className="hover:bg-muted/40">
                         <td className="px-4 py-2.5">
                           <div className="font-bold text-foreground">{j.fullName}</div>
@@ -1790,6 +1788,11 @@ export function BusinessHeadAnalyticsClient({
                   )}
                 </tbody>
               </table>
+              <TablePagination
+                page={joinersPage}
+                totalItems={filteredRecentJoiners.length}
+                onPageChange={setJoinersPage}
+              />
             </div>
           </Card>
         </div>
@@ -1798,6 +1801,19 @@ export function BusinessHeadAnalyticsClient({
       {/* ==================== F. TARGET ACHIEVEMENT ==================== */}
       {section === "targets" && (
         <div className="space-y-4">
+          <TargetSummaryCard
+            title="Organization Target"
+            assignedTarget={dynamicOverview.totalTarget}
+            achieved={dynamicOverview.joined}
+            stages={{
+              sourced: dynamicOverview.sourced,
+              submitted: dynamicOverview.sourced,
+              interviewed: dynamicOverview.interviewed,
+              selected: dynamicOverview.toBeJoined,
+              offered: dynamicOverview.toBeJoined,
+              joined: dynamicOverview.joined,
+            }}
+          />
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
             <ExecKpiCard
               label="Assigned Targets"
@@ -1807,8 +1823,8 @@ export function BusinessHeadAnalyticsClient({
             />
             <ExecKpiCard
               label="Total Achieved"
-              value={dynamicOverview.sourced}
-              subtext="Sourcing target metric"
+              value={dynamicOverview.joined}
+              subtext="Joined target metric"
               icon={<TrendingUp className="w-4 h-4" />}
               accent="emerald"
             />
@@ -1937,7 +1953,7 @@ export function BusinessHeadAnalyticsClient({
                 {[
                   { label: "Sourced", curr: dynamicOverview.sourced, prev: previousOverview.sourced },
                   { label: "Interviewed", curr: dynamicOverview.interviewed, prev: previousOverview.interviewed },
-                  { label: "To Be Joined", curr: dynamicOverview.toBeJoined, prev: previousOverview.toBeJoined },
+                  { label: "Selected", curr: dynamicOverview.toBeJoined, prev: previousOverview.toBeJoined },
                   { label: "Joined", curr: dynamicOverview.joined, prev: previousOverview.joined },
                   { label: "Billed", curr: dynamicOverview.billed, prev: previousOverview.billed },
                 ].map((m) => (

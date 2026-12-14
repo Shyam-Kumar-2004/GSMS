@@ -7,14 +7,15 @@ next-env.d.ts
 
 # Prisma / Databases & Backups
 prisma/*.db*
+prisma/*.sqlite*
 *.sqlite3
 *.bak
 backups/
 
 # Environment & secrets
 .env
-.env.local
-.env.*.local
+.env.*
+!.env.example
 
 # Uploaded media & local reference files
 protected_media/

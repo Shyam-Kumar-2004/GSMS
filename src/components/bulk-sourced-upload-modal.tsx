@@ -60,8 +60,8 @@ export function BulkSourcedUploadDrawer({
   const [excelFile, setExcelFile] = useState<File | null>(null);
   const [zipFile, setZipFile] = useState<File | null>(null);
   const [recruiterId, setRecruiterId] = useState(teamMembers?.[0]?.id || "");
-  const [defaultClientId, setDefaultClientId] = useState(clients[0]?.id || "");
-  const [defaultSourceType, setDefaultSourceType] = useState("FIELD_SOURCING");
+  const [defaultClientId, setDefaultClientId] = useState("");
+  const [defaultSourceType, setDefaultSourceType] = useState("");
   const [defaultSourceDetail, setDefaultSourceDetail] = useState("");
   const [preview, setPreview] = useState<PreviewSummary | null>(null);
   const [loadingPreview, setLoadingPreview] = useState(false);
@@ -219,7 +219,7 @@ export function BulkSourcedUploadDrawer({
                   setPreview(null);
                 }}
               >
-                <option value="">Match from Excel only</option>
+                <option value="">Select from Excel only</option>
                 {clients.map((c) => (
                   <option key={c.id} value={c.id}>
                     {c.name}
@@ -229,7 +229,10 @@ export function BulkSourcedUploadDrawer({
             </FormField>
           )}
 
-          <FormField label="Default Recruitment Source">
+          <FormField
+            label="Default Recruitment Source"
+            hint="Fallback when a row omits Source Type"
+          >
             <Select
               value={defaultSourceType}
               onChange={(e) => {
@@ -238,6 +241,7 @@ export function BulkSourcedUploadDrawer({
                 setPreview(null);
               }}
             >
+              <option value="">Select from Excel only</option>
               {Object.entries(ACTIVE_SOURCE_TYPE_OPTIONS).map(([k, label]) => (
                 <option key={k} value={k}>
                   {label}

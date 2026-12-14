@@ -31,52 +31,89 @@ export async function GET(request: Request) {
 
   const vendors = await prisma.vendor.findMany({
     where,
-    include: {
+    select: {
+      id: true,
+      name: true,
+      vendorType: true,
+      typeDetailsJson: true,
+      contactPerson: true,
+      phone: true,
+      email: true,
+      city: true,
+      address: true,
+      commercialTerms: true,
+      attachmentOriginalName: true,
+      attachmentMimeType: true,
+      invoiceableDays: true,
+      status: true,
+      approvalStatus: true,
+      submittedById: true,
+      submittedAt: true,
+      reviewedAt: true,
+      rejectionRemarks: true,
       candidates: { select: { status: true } },
-      submittedBy: { select: { id: true, fullName: true, role: true } },
-      reviewedBy: { select: { id: true, fullName: true } },
+      submittedBy: { select: { fullName: true } },
+      reviewedBy: { select: { fullName: true } },
       approvalHistory: {
         orderBy: { createdAt: "desc" },
         take: 10,
-        include: { actor: { select: { fullName: true } } },
+        select: {
+          id: true,
+          action: true,
+          remarks: true,
+          createdAt: true,
+          actor: { select: { fullName: true } },
+        },
       },
     },
     orderBy: [{ createdAt: "desc" }, { name: "asc" }],
   });
 
-  const formatted = vendors.map((v) => ({
-    id: v.id,
-    name: v.name,
-    contactPerson: v.contactPerson,
-    phone: v.phone,
-    email: v.email,
-    city: v.city,
-    address: v.address,
-    commercialTerms: v.commercialTerms,
-    attachmentOriginalName: v.attachmentOriginalName || null,
-    attachmentMimeType: v.attachmentMimeType || null,
-    invoiceableDays: v.invoiceableDays,
-    status: v.status,
-    approvalStatus: v.approvalStatus,
-    submittedById: v.submittedById,
-    submittedByName: v.submittedBy?.fullName || "System",
-    reviewedByName: v.reviewedBy?.fullName || null,
-    submittedAt: v.submittedAt ? v.submittedAt.toISOString() : null,
-    reviewedAt: v.reviewedAt ? v.reviewedAt.toISOString() : null,
-    rejectionRemarks: v.rejectionRemarks,
-    approvalHistory: v.approvalHistory.map((h) => ({
-      id: h.id,
-      action: h.action,
-      actorName: h.actor?.fullName || "System",
-      remarks: h.remarks,
-      createdAt: h.createdAt.toISOString(),
-    })),
-    totalSourced: v.candidates.length,
-    selectedCount: v.candidates.filter((c) =>
-      ["TO_BE_JOINED", "SELECTED", "OFFERED", "JOINED", "BILLED"].includes(c.status)
-    ).length,
-    joinedCount: v.candidates.filter((c) => ["JOINED", "BILLED"].includes(c.status)).length,
-  }));
+  const formatted = vendors.map((v) => {
+    let selectedCount = 0;
+    let joinedCount = 0;
+    for (const c of v.candidates) {
+      if (["TO_BE_JOINED", "SELECTED", "OFFERED", "JOINED", "BILLED"].includes(c.status)) {
+        selectedCount += 1;
+      }
+      if (c.status === "JOINED" || c.status === "BILLED") {
+        joinedCount += 1;
+      }
+    }
+    return {
+      id: v.id,
+      name: v.name,
+      vendorType: v.vendorType || "STAFFING_AGENCY",
+      typeDetailsJson: v.typeDetailsJson || "{}",
+      contactPerson: v.contactPerson,
+      phone: v.phone,
+      email: v.email,
+      city: v.city,
+      address: v.address,
+      commercialTerms: v.commercialTerms,
+      attachmentOriginalName: v.attachmentOriginalName || null,
+      attachmentMimeType: v.attachmentMimeType || null,
+      invoiceableDays: v.invoiceableDays,
+      status: v.status,
+      approvalStatus: v.approvalStatus,
+      submittedById: v.submittedById,
+      submittedByName: v.submittedBy?.fullName || "System",
+      reviewedByName: v.reviewedBy?.fullName || null,
+      submittedAt: v.submittedAt ? v.submittedAt.toISOString() : null,
+      reviewedAt: v.reviewedAt ? v.reviewedAt.toISOString() : null,
+      rejectionRemarks: v.rejectionRemarks,
+      approvalHistory: v.approvalHistory.map((h) => ({
+        id: h.id,
+        action: h.action,
+        actorName: h.actor?.fullName || "System",
+        remarks: h.remarks,
+        createdAt: h.createdAt.toISOString(),
+      })),
+      totalSourced: v.candidates.length,
+      selectedCount,
+      joinedCount,
+    };
+  });
 
   return NextResponse.json({ vendors: formatted });
 }
@@ -96,6 +133,8 @@ export async function POST(request: Request) {
       const rawDays = String(fd.get("invoiceableDays") || "").trim();
       body = {
         name: String(fd.get("name") || ""),
+        vendorType: String(fd.get("vendorType") || "STAFFING_AGENCY"),
+        typeDetailsJson: String(fd.get("typeDetailsJson") || "{}"),
         contactPerson: String(fd.get("contactPerson") || ""),
         phone: String(fd.get("phone") || ""),
         email: String(fd.get("email") || ""),

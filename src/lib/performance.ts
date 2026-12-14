@@ -14,6 +14,7 @@ export type TimelinePreset =
   | "q4"
   | "this_quarter"
   | "this_year"
+  | "last_year"
   | "custom";
 
 export interface DateRange {
@@ -110,6 +111,11 @@ export function resolveTimelineRange(
     return { from: fmtDate(start), to: fmtDate(end), label: "This Year" };
   }
 
+  if (p === "last_year") {
+    const y = now.getFullYear() - 1;
+    return { from: `${y}-01-01`, to: `${y}-12-31`, label: "Last Year" };
+  }
+
   // Fallback to this_week
   const start = new Date(now);
   start.setDate(now.getDate() - now.getDay());
@@ -118,17 +124,59 @@ export function resolveTimelineRange(
   return { from: fmtDate(start), to: fmtDate(end), label: "This Week (Sun–Sat)" };
 }
 
+export function scaleMonthlyTarget(
+  monthlyBase: number,
+  startDate: string,
+  endDate: string,
+  preset?: string | null
+): number {
+  if (monthlyBase <= 0) return 0;
+  const dailyBase = Math.max(1, Math.round(monthlyBase / 26));
+  const weeklyBase = Math.max(1, Math.round(monthlyBase / 4));
+  const p = (preset || "").toLowerCase();
+
+  if (p === "today" || p === "yesterday") return dailyBase;
+  if (p === "this_week" || p === "last_week") return weeklyBase;
+  if (p === "this_month" || p === "last_month") return monthlyBase;
+  if (["q1", "q2", "q3", "q4"].includes(p)) return monthlyBase * 3;
+  if (p === "this_year" || p === "last_year" || p === "all_time") return monthlyBase * 12;
+
+  const startDt = new Date(`${startDate}T00:00:00`);
+  const endDt = new Date(`${endDate}T00:00:00`);
+  const rangeDays =
+    Number.isNaN(startDt.getTime()) || Number.isNaN(endDt.getTime())
+      ? 1
+      : Math.max(1, Math.round((endDt.getTime() - startDt.getTime()) / 86400000) + 1);
+
+  if (rangeDays <= 1) return dailyBase;
+  if (rangeDays <= 7) return weeklyBase;
+  if (rangeDays <= 31) return monthlyBase;
+  if (rangeDays <= 95) return monthlyBase * 3;
+  if (rangeDays >= 360) return monthlyBase * 12;
+  return Math.max(1, Math.round((monthlyBase / 30) * rangeDays));
+}
+
 export interface DailyPerformanceRow {
   date: string;
   sourced: number;
+  submitted: number;
   toBeInterviewed: number;
   interviewed: number;
   toBeJoined: number;
+  offered: number;
   joined: number;
   billed: number;
   target: number;
   achieved: number;
   achievementPct: number | null;
+}
+
+export interface TimelinePerformanceRow {
+  key: string;
+  timeline: string;
+  target: number;
+  achieved: number;
+  strikeRatePct: number | null;
 }
 
 export interface RecruiterPerformanceSummary {
@@ -140,9 +188,11 @@ export interface RecruiterPerformanceSummary {
   designation: string;
   teamName: string;
   sourced: number;
+  submitted: number;
   toBeInterviewed: number;
   interviewed: number;
   toBeJoined: number;
+  offered: number;
   joined: number;
   billed: number;
   assignedTarget: number;
@@ -150,6 +200,7 @@ export interface RecruiterPerformanceSummary {
   remaining: number;
   targetAchievementPct: number | null;
   recruitmentConversionPct: number | null;
+  timelineBreakdown: TimelinePerformanceRow[];
   dailyRows: DailyPerformanceRow[];
   clientBreakdown: Array<{
     clientId: string;
@@ -244,7 +295,7 @@ export async function buildRecruiterPerformanceData(params: {
         organizationId,
         teamMemberId: { in: memberIds },
       },
-      orderBy: { targetDate: "desc" },
+      orderBy: [{ updatedAt: "desc" }, { targetDate: "desc" }],
     }),
   ]);
 
@@ -260,20 +311,27 @@ export async function buildRecruiterPerformanceData(params: {
     const mine = candidates.filter((c) => c.recruiterId === member.id);
     const myTargets = targets.filter((t) => t.teamMemberId === member.id);
 
-    // Determine effective weekly/daily target
-    const latestWeekly = myTargets.find((t) => t.periodType === "WEEKLY") ?? myTargets[0] ?? null;
-    const weeklyBase = latestWeekly ? latestWeekly.sourcingTarget : 0;
-    const dailyBase = weeklyBase > 0 ? Math.max(1, Math.round(weeklyBase / 6)) : 0;
+    // Monthly-only target model: derive all timeline targets proportionally from the assigned Monthly target
+    const latestMonthly = myTargets.find((t) => t.periodType === "MONTHLY") ?? myTargets[0] ?? null;
+    const monthlyBase = latestMonthly ? latestMonthly.sourcingTarget : 0;
+    const weeklyBase = monthlyBase > 0 ? Math.max(1, Math.round(monthlyBase / 4)) : 0;
+    const dailyBase = monthlyBase > 0 ? Math.max(1, Math.round(monthlyBase / 26)) : 0;
 
-    // Assigned target for the selected period
+    // Assigned target scaled dynamically to the selected timeline filter
     let assignedTarget = 0;
-    if (weeklyBase > 0) {
+    if (monthlyBase > 0) {
       if (rangeDays <= 1) {
         assignedTarget = dailyBase;
       } else if (rangeDays <= 7) {
         assignedTarget = weeklyBase;
+      } else if (rangeDays <= 31) {
+        assignedTarget = monthlyBase;
+      } else if (rangeDays <= 95) {
+        assignedTarget = monthlyBase * 3;
+      } else if (rangeDays >= 360) {
+        assignedTarget = monthlyBase * 12;
       } else {
-        assignedTarget = Math.round((weeklyBase / 7) * rangeDays);
+        assignedTarget = Math.max(1, Math.round((monthlyBase / 30) * rangeDays));
       }
     }
 
@@ -282,9 +340,11 @@ export async function buildRecruiterPerformanceData(params: {
       dailyMap.set(d, {
         date: d,
         sourced: 0,
+        submitted: 0,
         toBeInterviewed: 0,
         interviewed: 0,
         toBeJoined: 0,
+        offered: 0,
         joined: 0,
         billed: 0,
         target: dailyBase,
@@ -299,9 +359,11 @@ export async function buildRecruiterPerformanceData(params: {
         row = {
           date: d,
           sourced: 0,
+          submitted: 0,
           toBeInterviewed: 0,
           interviewed: 0,
           toBeJoined: 0,
+          offered: 0,
           joined: 0,
           billed: 0,
           target: dailyBase,
@@ -314,9 +376,11 @@ export async function buildRecruiterPerformanceData(params: {
     };
 
     let sourced = 0;
+    let submitted = 0;
     let toBeInterviewed = 0;
     let interviewed = 0;
     let toBeJoined = 0;
+    let offered = 0;
     let joined = 0;
     let billed = 0;
 
@@ -385,10 +449,11 @@ export async function buildRecruiterPerformanceData(params: {
 
       if (inRange(sourcedDate)) {
         sourced += 1;
+        if (c.status === "SUBMITTED") submitted += 1;
+        if (c.status === "OFFERED") offered += 1;
         cEntry.sourced += 1;
         const row = ensureDay(sourcedDate);
         row.sourced += 1;
-        row.achieved += 1;
       }
 
       if (candidateMatchesLifecycleStage(c, "TO_BE_INTERVIEWED") && inRange(tbiDate)) {
@@ -411,7 +476,9 @@ export async function buildRecruiterPerformanceData(params: {
       if (candidateMatchesLifecycleStage(c, "JOINED") && inRange(joinedDate)) {
         joined += 1;
         cEntry.joined += 1;
-        ensureDay(joinedDate).joined += 1;
+        const row = ensureDay(joinedDate);
+        row.joined += 1;
+        row.achieved += 1;
       }
 
       if (candidateMatchesLifecycleStage(c, "BILLED") && inRange(billedDate)) {
@@ -429,12 +496,67 @@ export async function buildRecruiterPerformanceData(params: {
       }))
       .sort((a, b) => (a.date < b.date ? 1 : -1));
 
-    const achieved = sourced;
+    const achieved = joined;
     const remaining = Math.max(0, assignedTarget - achieved);
     const targetAchievementPct =
       assignedTarget > 0 ? Math.round((achieved / assignedTarget) * 1000) / 10 : null;
     const recruitmentConversionPct =
       sourced > 0 ? Math.round((joined / sourced) * 1000) / 10 : null;
+
+    // 8-timeline breakdown: Today, Week, Month, Q1, Q2, Q3, Q4, Yearly
+    // Target achievement is based on Joined / Target * 100.
+    const nowRef = new Date();
+    const todayRange = resolveTimelineRange("today", null, null, nowRef);
+    const weekRange = resolveTimelineRange("this_week", null, null, nowRef);
+    const monthRange = resolveTimelineRange("this_month", null, null, nowRef);
+    const q1Range = resolveTimelineRange("q1", null, null, nowRef);
+    const q2Range = resolveTimelineRange("q2", null, null, nowRef);
+    const q3Range = resolveTimelineRange("q3", null, null, nowRef);
+    const q4Range = resolveTimelineRange("q4", null, null, nowRef);
+    const yearRange = resolveTimelineRange("this_year", null, null, nowRef);
+
+    const countJoinedIn = (r: DateRange) =>
+      mine.reduce((acc, c) => {
+        if (!candidateMatchesLifecycleStage(c, "JOINED")) return acc;
+        const d = isoDateOnly(c.joinedDate) || isoDateOnly(c.sourcingDate);
+        return d && d >= r.from && d <= r.to ? acc + 1 : acc;
+      }, 0);
+
+    const todayExplicit = myTargets.find(
+      (t) => t.periodType === "DAILY" && t.targetDate === todayRange.from
+    )?.sourcingTarget;
+    const monthExplicit = myTargets.find(
+      (t) => t.periodType === "MONTHLY" && t.targetDate.slice(0, 7) === monthRange.from.slice(0, 7)
+    )?.sourcingTarget;
+    const qExplicit = (qr: DateRange) =>
+      myTargets.find(
+        (t) => t.periodType === "QUARTERLY" && t.targetDate >= qr.from && t.targetDate <= qr.to
+      )?.sourcingTarget;
+    const yearExplicit = myTargets.find(
+      (t) => t.periodType === "YEARLY" && t.targetDate.slice(0, 4) === yearRange.from.slice(0, 4)
+    )?.sourcingTarget;
+
+    const timelineDefs: Array<{ key: string; timeline: string; range: DateRange; target: number }> = [
+      { key: "today", timeline: "Today", range: todayRange, target: todayExplicit ?? dailyBase },
+      { key: "week", timeline: "Week", range: weekRange, target: weeklyBase },
+      { key: "month", timeline: "Month", range: monthRange, target: monthExplicit ?? monthlyBase },
+      { key: "q1", timeline: "Q1", range: q1Range, target: qExplicit(q1Range) ?? monthlyBase * 3 },
+      { key: "q2", timeline: "Q2", range: q2Range, target: qExplicit(q2Range) ?? monthlyBase * 3 },
+      { key: "q3", timeline: "Q3", range: q3Range, target: qExplicit(q3Range) ?? monthlyBase * 3 },
+      { key: "q4", timeline: "Q4", range: q4Range, target: qExplicit(q4Range) ?? monthlyBase * 3 },
+      { key: "yearly", timeline: "Yearly", range: yearRange, target: yearExplicit ?? monthlyBase * 12 },
+    ];
+
+    const timelineBreakdown: TimelinePerformanceRow[] = timelineDefs.map((td) => {
+      const ach = countJoinedIn(td.range);
+      return {
+        key: td.key,
+        timeline: td.timeline,
+        target: td.target,
+        achieved: ach,
+        strikeRatePct: td.target > 0 ? Math.round((ach / td.target) * 1000) / 10 : null,
+      };
+    });
 
     const clientBreakdown = Array.from(clientMap.values())
       .filter((x) => x.sourced + x.interviewed + x.toBeJoined + x.joined + x.billed > 0)
@@ -454,9 +576,11 @@ export async function buildRecruiterPerformanceData(params: {
       designation: "Recruiter",
       teamName: member.team?.name || "General Staffing",
       sourced,
+      submitted,
       toBeInterviewed,
       interviewed,
       toBeJoined,
+      offered,
       joined,
       billed,
       assignedTarget,
@@ -464,6 +588,7 @@ export async function buildRecruiterPerformanceData(params: {
       remaining,
       targetAchievementPct,
       recruitmentConversionPct,
+      timelineBreakdown,
       dailyRows,
       clientBreakdown,
       targetHistory: myTargets.slice(0, 12).map((t) => ({

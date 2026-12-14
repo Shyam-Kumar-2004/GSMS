@@ -48,7 +48,7 @@ export async function POST(request: Request) {
     if (!managerId) {
       const firstMgr = await prisma.manager.findFirst({
         where: { organizationId: user.organizationId },
-        include: { user: true },
+        select: { id: true },
       });
       managerId = firstMgr?.id || "";
     }

@@ -8,9 +8,7 @@ export default async function ClientsPage() {
   const managerId = await resolveEffectiveManagerId(user);
 
   const clientWhere: Record<string, unknown> = { organizationId: user.organizationId };
-  if (user.role === "MANAGER" && managerId) {
-    clientWhere.managerId = managerId;
-  } else if (user.role === "RECRUITER" && user.recruiterId) {
+  if (user.role === "RECRUITER" && user.recruiterId) {
     const explicit = await prisma.clientTeamMemberAssignment.findMany({
       where: { organizationId: user.organizationId, teamMemberId: user.recruiterId, isActive: true },
       select: { clientId: true },
@@ -39,7 +37,6 @@ export default async function ClientsPage() {
     prisma.jobRequirement.findMany({
       where: {
         organizationId: user.organizationId,
-        ...(user.role === "MANAGER" && managerId ? { client: { managerId } } : {}),
       },
       include: {
         client: { select: { id: true, name: true } },
@@ -90,6 +87,7 @@ export default async function ClientsPage() {
         contactPerson: c.contactPerson,
         email: c.email,
         phone: c.phone,
+        commercialTerms: c.commercialTerms,
         requirementsCount: c._count.jobRequirements,
         candidatesCount: c._count.candidates,
         recruiters: c.teamAssignments.map((a) => ({

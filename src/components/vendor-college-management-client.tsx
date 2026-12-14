@@ -1,5 +1,9 @@
 "use client";
 
+import { HeaderProfileAvatar } from "./header-profile-avatar";
+
+import { TablePagination } from "./table-pagination";
+
 import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
@@ -22,9 +26,20 @@ import { AdvancedFilterBar } from "./advanced-filter-bar";
 import { ReportBuilderModal } from "./report-builder-modal";
 import { applyFilterGroup, type FilterFieldDefinition, type FilterGroup } from "@/lib/filter-engine";
 
+const VENDOR_TYPE_LABELS: Record<string, string> = {
+  STAFFING_AGENCY: "Staffing Agency",
+  COLLEGE: "College",
+  NGO: "NGO",
+  FREELANCER: "Freelancer",
+  TRAINING_INSTITUTE: "Training Institute",
+  OTHER: "Other",
+};
+
 interface VendorItem {
   id: string;
   name: string;
+  vendorType: string;
+  typeDetailsJson: string;
   contactPerson: string;
   phone: string;
   email: string;
@@ -36,6 +51,7 @@ interface VendorItem {
   approvalStatus: string;
   rejectionRemarks: string;
   attachmentOriginalName: string | null;
+  attachmentMimeType?: string | null;
   submittedBy: string;
   reviewedBy: string;
   candidatesCount: number;
@@ -102,6 +118,9 @@ export function VendorCollegeManagementClient({
   const canApprove = ["MANAGER", "BUSINESS_HEAD", "SUPER_ADMIN"].includes(userRole);
   const [tab, setTab] = useState(initialTab);
   const [search, setSearch] = useState("");
+  const [vendorsPage, setVendorsPage] = useState(1);
+  const [collegesPage, setCollegesPage] = useState(1);
+  const [batchesPage, setBatchesPage] = useState(1);
   const [filterGroup, setFilterGroup] = useState<FilterGroup>({ logic: "AND", conditions: [] });
   const [reportOpen, setReportOpen] = useState(false);
 
@@ -109,10 +128,12 @@ export function VendorCollegeManagementClient({
   const [vendorTimeline, setVendorTimeline] = useState<VendorItem | null>(null);
   const [collegeTimeline, setCollegeTimeline] = useState<CollegeItem | null>(null);
   const [commercialModalVendor, setCommercialModalVendor] = useState<VendorItem | null>(null);
+  const [previewAttachment, setPreviewAttachment] = useState(false);
 
-  // Vendor Onboarding Form
+  // Unified Dynamic Vendor Onboarding Form
   const [vForm, setVForm] = useState({
     name: "",
+    vendorType: "STAFFING_AGENCY",
     contactPerson: "",
     phone: "",
     email: "",
@@ -120,6 +141,17 @@ export function VendorCollegeManagementClient({
     address: "",
     commercialTerms: "",
     invoiceableDays: "30",
+    // Type-specific dynamic attributes
+    gstPan: "",
+    university: "",
+    state: "",
+    designation: "",
+    courses: "",
+    accreditation: "",
+    registrationNo: "",
+    focusArea: "",
+    specialization: "",
+    categoryNote: "",
   });
   const [vFile, setVFile] = useState<File | null>(null);
   const [savingVendor, setSavingVendor] = useState(false);
@@ -162,8 +194,17 @@ export function VendorCollegeManagementClient({
         .map((v) => ({ value: v, label: v }));
     return [
       { key: "name", label: "Vendor Name", type: "dropdown", options: uniq(vendors.map((v) => v.name)) },
+      {
+        key: "vendorType",
+        label: "Vendor Type",
+        type: "dropdown",
+        options: Object.entries(VENDOR_TYPE_LABELS).map(([value, label]) => ({ value, label })),
+      },
       { key: "city", label: "City", type: "dropdown", options: uniq(vendors.map((v) => v.city)) },
       { key: "contactPerson", label: "Contact Person", type: "dropdown", options: uniq(vendors.map((v) => v.contactPerson)) },
+      { key: "phone", label: "Phone", type: "text" },
+      { key: "email", label: "Email", type: "text" },
+      { key: "commercialTerms", label: "Commercials", type: "text" },
       {
         key: "approvalStatus",
         label: "Approval Status",
@@ -184,6 +225,7 @@ export function VendorCollegeManagementClient({
           { value: "INACTIVE", label: "Inactive" },
         ],
       },
+      { key: "createdAt", label: "Created Date", type: "date" },
     ];
   }, [vendors]);
 
@@ -207,7 +249,16 @@ export function VendorCollegeManagementClient({
     let list = vendors;
     if (q) {
       list = list.filter((v) =>
-        [v.name, v.city, v.contactPerson, v.phone, v.email, v.approvalStatus]
+        [
+          v.name,
+          VENDOR_TYPE_LABELS[v.vendorType] || v.vendorType,
+          v.city,
+          v.contactPerson,
+          v.phone,
+          v.email,
+          v.commercialTerms,
+          v.approvalStatus,
+        ]
           .join(" ")
           .toLowerCase()
           .includes(q)
@@ -215,10 +266,15 @@ export function VendorCollegeManagementClient({
     }
     return applyFilterGroup(list, filterGroup, {
       name: { type: "text", get: (v) => v.name },
+      vendorType: { type: "dropdown", get: (v) => v.vendorType || "STAFFING_AGENCY" },
       city: { type: "text", get: (v) => v.city },
       contactPerson: { type: "text", get: (v) => v.contactPerson },
+      phone: { type: "text", get: (v) => v.phone },
+      email: { type: "text", get: (v) => v.email },
+      commercialTerms: { type: "text", get: (v) => v.commercialTerms },
       approvalStatus: { type: "dropdown", get: (v) => v.approvalStatus },
       status: { type: "dropdown", get: (v) => v.status },
+      createdAt: { type: "date", get: (v) => v.createdAt.slice(0, 10) },
     });
   }, [vendors, search, filterGroup]);
 
@@ -248,8 +304,29 @@ export function VendorCollegeManagementClient({
     if (!vForm.name.trim()) return toast.error("Vendor name is required.");
     setSavingVendor(true);
     try {
+      const typeDetails: Record<string, string> = {};
+      if (vForm.gstPan.trim()) typeDetails["GST / PAN"] = vForm.gstPan.trim();
+      if (vForm.university.trim()) typeDetails["University / Affiliation"] = vForm.university.trim();
+      if (vForm.state.trim()) typeDetails["State"] = vForm.state.trim();
+      if (vForm.designation.trim()) typeDetails["Designation"] = vForm.designation.trim();
+      if (vForm.courses.trim()) typeDetails["Courses / Departments"] = vForm.courses.trim();
+      if (vForm.accreditation.trim()) typeDetails["Accreditation / NAAC"] = vForm.accreditation.trim();
+      if (vForm.registrationNo.trim()) typeDetails["Registration / 80G / 12A"] = vForm.registrationNo.trim();
+      if (vForm.focusArea.trim()) typeDetails["Focus Area / Domain"] = vForm.focusArea.trim();
+      if (vForm.specialization.trim()) typeDetails["Specialization"] = vForm.specialization.trim();
+      if (vForm.categoryNote.trim()) typeDetails["Category / Notes"] = vForm.categoryNote.trim();
+
       const fd = new FormData();
-      Object.entries(vForm).forEach(([k, v]) => fd.append(k, v));
+      fd.append("name", vForm.name);
+      fd.append("vendorType", vForm.vendorType);
+      fd.append("typeDetailsJson", JSON.stringify(typeDetails));
+      fd.append("contactPerson", vForm.contactPerson);
+      fd.append("phone", vForm.phone);
+      fd.append("email", vForm.email);
+      fd.append("city", vForm.city);
+      fd.append("address", vForm.address);
+      fd.append("commercialTerms", vForm.commercialTerms);
+      fd.append("invoiceableDays", vForm.invoiceableDays);
       if (vFile) fd.append("attachment", vFile);
       const res = await fetch("/api/vendors", { method: "POST", body: fd });
       const data = await res.json();
@@ -261,6 +338,7 @@ export function VendorCollegeManagementClient({
       );
       setVForm({
         name: "",
+        vendorType: "STAFFING_AGENCY",
         contactPerson: "",
         phone: "",
         email: "",
@@ -268,6 +346,16 @@ export function VendorCollegeManagementClient({
         address: "",
         commercialTerms: "",
         invoiceableDays: "30",
+        gstPan: "",
+        university: "",
+        state: "",
+        designation: "",
+        courses: "",
+        accreditation: "",
+        registrationNo: "",
+        focusArea: "",
+        specialization: "",
+        categoryNote: "",
       });
       setVFile(null);
       router.refresh();
@@ -378,9 +466,7 @@ export function VendorCollegeManagementClient({
 
   const tabs = [
     { key: "vendors", label: `Vendor Directory (${vendors.length})`, icon: Building2 },
-    { key: "colleges", label: `College Directory (${colleges.length})`, icon: GraduationCap },
     { key: "onboarding", label: "Vendor Onboarding", icon: Plus },
-    { key: "college_onboarding", label: "College Onboarding", icon: GraduationCap },
     ...(canApprove
       ? [{ key: "approval", label: `Vendor Approval (${pendingVendors.length})`, icon: CheckCircle2 }]
       : []),
@@ -389,23 +475,23 @@ export function VendorCollegeManagementClient({
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-extrabold text-stanco-navy dark:text-white flex items-center gap-2.5">
-            <Building2 className="w-6 h-6 text-stanco-gold" />
-            Vendor &amp; College Management
-          </h1>
-          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-            Unified hub for Staffing Vendors, Campus Colleges, Onboarding, Approvals, Bulk Excel Upload &amp; Audit Timelines
-          </p>
+      <div className="rounded-2xl bg-gradient-to-r from-[#102840] via-[#133252] to-[#1a3f66] text-white px-5 py-4 shadow-md border border-[#1e4976]/40 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <HeaderProfileAvatar />
+          <div>
+            <h1 className="text-2xl font-extrabold text-white">Vendor Management</h1>
+            <p className="text-xs text-slate-300 mt-0.5">
+              Unified Vendors (Agencies, Colleges, NGOs, Freelancers &amp; Institutes), Approvals &amp; Audit Timelines
+            </p>
+          </div>
         </div>
         <button
           type="button"
           onClick={() => setReportOpen(true)}
-          className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold rounded-xl bg-stanco-gold text-stanco-navy hover:bg-amber-400"
+          className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold rounded-xl bg-[#FFCB05] text-[#102840] hover:bg-amber-300 transition cursor-pointer"
         >
           <FileSpreadsheet className="w-3.5 h-3.5" />
-          Instant Report
+          Generate Report
         </button>
       </div>
 
@@ -454,6 +540,7 @@ export function VendorCollegeManagementClient({
               <thead className="bg-stanco-navy text-white">
                 <tr>
                   <th className="px-3 py-2.5 text-left font-bold">Vendor</th>
+                  <th className="px-3 py-2.5 text-left font-bold">Vendor Type</th>
                   <th className="px-3 py-2.5 text-left font-bold">Contact</th>
                   <th className="px-3 py-2.5 text-left font-bold">City</th>
                   <th className="px-3 py-2.5 text-left font-bold">Commercials</th>
@@ -463,7 +550,7 @@ export function VendorCollegeManagementClient({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                {filteredVendors.slice(0, 10).map((v) => (
+                {filteredVendors.slice((Math.min(vendorsPage, Math.max(1, Math.ceil(filteredVendors.length / 10))) - 1) * 10, Math.min(vendorsPage, Math.max(1, Math.ceil(filteredVendors.length / 10))) * 10).map((v) => (
                   <tr key={v.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
                     <td className="px-3 py-2.5">
                       <div className="font-bold text-slate-800 dark:text-slate-100">{v.name}</div>
@@ -472,6 +559,11 @@ export function VendorCollegeManagementClient({
                           <Paperclip className="w-3 h-3" /> {v.attachmentOriginalName}
                         </div>
                       )}
+                    </td>
+                    <td className="px-3 py-2.5">
+                      <span className="px-2 py-0.5 rounded-full text-[10.5px] font-bold bg-[#102840]/10 text-[#102840] dark:bg-[#FFCB05]/15 dark:text-[#FFCB05] whitespace-nowrap">
+                        {VENDOR_TYPE_LABELS[v.vendorType] || v.vendorType || "Staffing Agency"}
+                      </span>
                     </td>
                     <td className="px-3 py-2.5">
                       <div>{v.contactPerson || "—"}</div>
@@ -486,9 +578,12 @@ export function VendorCollegeManagementClient({
                         </span>
                         <button
                           type="button"
-                          onClick={() => setCommercialModalVendor(v)}
+                          onClick={() => {
+                            setPreviewAttachment(false);
+                            setCommercialModalVendor(v);
+                          }}
                           className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-stanco-navy hover:text-white text-[11px] font-semibold shrink-0 transition-colors cursor-pointer"
-                          title="View full commercial details"
+                          title="View complete vendor details"
                         >
                           <Eye className="w-3 h-3" />
                           View
@@ -533,6 +628,11 @@ export function VendorCollegeManagementClient({
                 ))}
               </tbody>
             </table>
+            <TablePagination
+              page={vendorsPage}
+              totalItems={filteredVendors.length}
+              onPageChange={setVendorsPage}
+            />
           </div>
         </div>
       )}
@@ -558,11 +658,10 @@ export function VendorCollegeManagementClient({
                   <th className="px-3 py-2.5 text-left font-bold">City / State</th>
                   <th className="px-3 py-2.5 text-left font-bold">Placement Contact</th>
                   <th className="px-3 py-2.5 text-left font-bold">Category / Courses</th>
-                  <th className="px-3 py-2.5 text-center font-bold">Activity</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                {filteredColleges.slice(0, 10).map((c) => (
+                {filteredColleges.slice((Math.min(collegesPage, Math.max(1, Math.ceil(filteredColleges.length / 10))) - 1) * 10, Math.min(collegesPage, Math.max(1, Math.ceil(filteredColleges.length / 10))) * 10).map((c) => (
                   <tr key={c.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
                     <td className="px-3 py-2.5 font-bold text-slate-800 dark:text-slate-100">
                       {c.name}
@@ -578,20 +677,15 @@ export function VendorCollegeManagementClient({
                     <td className="px-3 py-2.5 max-w-[240px] whitespace-normal break-words">
                       {c.category} {c.courses ? `· ${c.courses}` : ""}
                     </td>
-                    <td className="px-3 py-2.5 text-center">
-                      <button
-                        type="button"
-                        onClick={() => setCollegeTimeline(c)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-stanco-navy hover:text-white font-semibold"
-                      >
-                        <History className="w-3 h-3" />
-                        Timeline ({c.activities.length})
-                      </button>
-                    </td>
                   </tr>
                 ))}
               </tbody>
             </table>
+            <TablePagination
+              page={collegesPage}
+              totalItems={filteredColleges.length}
+              onPageChange={setCollegesPage}
+            />
           </div>
         </div>
       )}
@@ -688,7 +782,7 @@ export function VendorCollegeManagementClient({
           <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 shadow-sm space-y-4">
             <h2 className="text-base font-extrabold text-stanco-navy dark:text-white flex items-center gap-2">
               <Upload className="w-4 h-4 text-stanco-gold" />
-              Bulk Excel Upload (Colleges)
+              Upload
             </h2>
             <p className="text-xs text-slate-500">
               Upload an <code>.xlsx</code> workbook containing College records to onboard multiple
@@ -730,54 +824,224 @@ export function VendorCollegeManagementClient({
               </p>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <input
-                value={vForm.name}
-                onChange={(e) => setVForm({ ...vForm, name: e.target.value })}
-                placeholder="Vendor Name *"
-                className="px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
-                required
-              />
+              <div>
+                <label className="block text-[11px] font-bold text-slate-500 mb-1">
+                  Vendor Type *
+                </label>
+                <select
+                  value={vForm.vendorType}
+                  onChange={(e) => setVForm({ ...vForm, vendorType: e.target.value })}
+                  className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+                >
+                  {Object.entries(VENDOR_TYPE_LABELS).map(([k, label]) => (
+                    <option key={k} value={k}>
+                      {label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-slate-500 mb-1">
+                  {vForm.vendorType === "COLLEGE"
+                    ? "Institution / College Name *"
+                    : vForm.vendorType === "NGO"
+                      ? "NGO / Trust Name *"
+                      : vForm.vendorType === "FREELANCER"
+                        ? "Freelancer Full Name *"
+                        : vForm.vendorType === "TRAINING_INSTITUTE"
+                          ? "Training Institute Name *"
+                          : "Vendor / Agency Name *"}
+                </label>
+                <input
+                  value={vForm.name}
+                  onChange={(e) => setVForm({ ...vForm, name: e.target.value })}
+                  placeholder="Enter name *"
+                  className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+                  required
+                />
+              </div>
               <input
                 value={vForm.contactPerson}
                 onChange={(e) => setVForm({ ...vForm, contactPerson: e.target.value })}
-                placeholder="Contact Person"
+                placeholder={
+                  vForm.vendorType === "COLLEGE"
+                    ? "Placement Officer Name *"
+                    : "Primary Contact Person"
+                }
+                required={vForm.vendorType === "COLLEGE"}
                 className="px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
               />
               <input
                 value={vForm.phone}
                 onChange={(e) => setVForm({ ...vForm, phone: e.target.value })}
-                placeholder="Phone Number"
+                placeholder="Phone Number *"
+                required
                 className="px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
               />
               <input
                 type="email"
                 value={vForm.email}
                 onChange={(e) => setVForm({ ...vForm, email: e.target.value })}
-                placeholder="Email"
+                placeholder="Email Address"
                 className="px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
               />
               <input
                 value={vForm.city}
                 onChange={(e) => setVForm({ ...vForm, city: e.target.value })}
-                placeholder="City"
+                placeholder="City / District *"
+                required
                 className="px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
               />
               <input
-                type="number"
-                value={vForm.invoiceableDays}
-                onChange={(e) => setVForm({ ...vForm, invoiceableDays: e.target.value })}
-                placeholder="Invoiceable Days (e.g. 30)"
-                className="px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
-              />
-              <input
-                value={vForm.commercialTerms}
-                onChange={(e) => setVForm({ ...vForm, commercialTerms: e.target.value })}
-                placeholder="Commercial Terms / Agreement Notes"
+                value={vForm.address}
+                onChange={(e) => setVForm({ ...vForm, address: e.target.value })}
+                placeholder="Address / Location"
                 className="sm:col-span-2 px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
               />
+
+              {/* Dynamic Type-Specific Fields */}
+              {vForm.vendorType === "STAFFING_AGENCY" && (
+                <>
+                  <input
+                    value={vForm.gstPan}
+                    onChange={(e) => setVForm({ ...vForm, gstPan: e.target.value })}
+                    placeholder="GST / PAN Number"
+                    className="px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+                  />
+                  <input
+                    type="number"
+                    value={vForm.invoiceableDays}
+                    onChange={(e) => setVForm({ ...vForm, invoiceableDays: e.target.value })}
+                    placeholder="Invoiceable Days (e.g. 30)"
+                    className="px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+                  />
+                  <input
+                    value={vForm.commercialTerms}
+                    onChange={(e) => setVForm({ ...vForm, commercialTerms: e.target.value })}
+                    placeholder="Commercial Terms / Fee Structure"
+                    className="sm:col-span-2 px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+                  />
+                </>
+              )}
+
+              {vForm.vendorType === "COLLEGE" && (
+                <>
+                  <input
+                    value={vForm.university}
+                    onChange={(e) => setVForm({ ...vForm, university: e.target.value })}
+                    placeholder="University / Affiliation *"
+                    required
+                    className="px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+                  />
+                  <input
+                    value={vForm.state}
+                    onChange={(e) => setVForm({ ...vForm, state: e.target.value })}
+                    placeholder="State"
+                    className="px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+                  />
+                  <input
+                    value={vForm.designation}
+                    onChange={(e) => setVForm({ ...vForm, designation: e.target.value })}
+                    placeholder="Placement Officer Designation"
+                    className="px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+                  />
+                  <input
+                    value={vForm.accreditation}
+                    onChange={(e) => setVForm({ ...vForm, accreditation: e.target.value })}
+                    placeholder="Accreditation / NAAC Grade"
+                    className="px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+                  />
+                  <input
+                    value={vForm.courses}
+                    onChange={(e) => setVForm({ ...vForm, courses: e.target.value })}
+                    placeholder="Courses / Departments (e.g. Mechanical, EEE, B.Com, ITI) *"
+                    required
+                    className="sm:col-span-2 px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+                  />
+                </>
+              )}
+
+              {vForm.vendorType === "NGO" && (
+                <>
+                  <input
+                    value={vForm.registrationNo}
+                    onChange={(e) => setVForm({ ...vForm, registrationNo: e.target.value })}
+                    placeholder="Registration / 80G / 12A No. *"
+                    required
+                    className="px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+                  />
+                  <input
+                    value={vForm.state}
+                    onChange={(e) => setVForm({ ...vForm, state: e.target.value })}
+                    placeholder="State"
+                    className="px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+                  />
+                  <input
+                    value={vForm.focusArea}
+                    onChange={(e) => setVForm({ ...vForm, focusArea: e.target.value })}
+                    placeholder="Focus Area / Skill Domain *"
+                    required
+                    className="sm:col-span-2 px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+                  />
+                </>
+              )}
+
+              {vForm.vendorType === "FREELANCER" && (
+                <>
+                  <input
+                    value={vForm.gstPan}
+                    onChange={(e) => setVForm({ ...vForm, gstPan: e.target.value })}
+                    placeholder="PAN / Aadhaar Reference *"
+                    required
+                    className="px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+                  />
+                  <input
+                    value={vForm.specialization}
+                    onChange={(e) => setVForm({ ...vForm, specialization: e.target.value })}
+                    placeholder="Sourcing Specialization *"
+                    required
+                    className="px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+                  />
+                  <input
+                    value={vForm.commercialTerms}
+                    onChange={(e) => setVForm({ ...vForm, commercialTerms: e.target.value })}
+                    placeholder="Payout / Commercial Terms"
+                    className="sm:col-span-2 px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+                  />
+                </>
+              )}
+
+              {(vForm.vendorType === "TRAINING_INSTITUTE" || vForm.vendorType === "OTHER") && (
+                <>
+                  <input
+                    value={vForm.focusArea}
+                    onChange={(e) => setVForm({ ...vForm, focusArea: e.target.value })}
+                    placeholder="Skill Domain / Category *"
+                    required
+                    className="px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+                  />
+                  <input
+                    value={vForm.registrationNo}
+                    onChange={(e) => setVForm({ ...vForm, registrationNo: e.target.value })}
+                    placeholder="Registration / Accreditation Ref"
+                    className="px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+                  />
+                  <input
+                    value={vForm.commercialTerms}
+                    onChange={(e) => setVForm({ ...vForm, commercialTerms: e.target.value })}
+                    placeholder="Commercial / Partnership Terms"
+                    className="sm:col-span-2 px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+                  />
+                </>
+              )}
+
               <div className="sm:col-span-2">
                 <label className="block text-[11px] font-bold text-slate-500 mb-1">
-                  Supporting Document / Agreement Attachment (PDF, PNG, JPG, DOCX)
+                  {vForm.vendorType === "COLLEGE"
+                    ? "MOU / Placement Cell Attachment (PDF, PNG, JPG, DOCX)"
+                    : vForm.vendorType === "FREELANCER"
+                      ? "ID / Agreement Attachment (PDF, PNG, JPG, DOCX)"
+                      : "Supporting Document / Agreement Attachment (PDF, PNG, JPG, DOCX)"}
                 </label>
                 <input
                   type="file"
@@ -800,11 +1064,10 @@ export function VendorCollegeManagementClient({
           <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 shadow-sm space-y-4">
             <h2 className="text-base font-extrabold text-stanco-navy dark:text-white flex items-center gap-2">
               <Upload className="w-4 h-4 text-stanco-gold" />
-              Bulk Excel Upload (Vendors &amp; Colleges)
+              Upload
             </h2>
             <p className="text-xs text-slate-500">
-              Upload an <code>.xlsx</code> workbook with Vendor or College rows. Recruiters can bulk-upload
-              Vendors as <strong>SUBMITTED</strong> (routed for Manager approval) and Colleges directly.
+              Upload an <code>.xlsx</code> workbook with Vendor rows (Staffing Agency, College, NGO, Freelancer, Training Institute, or Other). Recruiters can bulk-upload Vendors as <strong>SUBMITTED</strong> (routed for Manager approval), while Managers and Admins import them as <strong>APPROVED</strong>.
             </p>
             <input
               type="file"
@@ -903,7 +1166,7 @@ export function VendorCollegeManagementClient({
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-              {importBatches.slice(0, 10).map((b) => (
+              {importBatches.slice((Math.min(batchesPage, Math.max(1, Math.ceil(importBatches.length / 10))) - 1) * 10, Math.min(batchesPage, Math.max(1, Math.ceil(importBatches.length / 10))) * 10).map((b) => (
                 <tr key={b.id}>
                   <td className="px-3 py-2.5 font-semibold">{b.fileName}</td>
                   <td className="px-3 py-2.5">{b.uploadedBy}</td>
@@ -918,94 +1181,222 @@ export function VendorCollegeManagementClient({
               ))}
             </tbody>
           </table>
+          <TablePagination
+            page={batchesPage}
+            totalItems={importBatches.length}
+            onPageChange={setBatchesPage}
+          />
         </div>
       )}
 
       {/* Vendor Commercial Details Modal */}
-      {commercialModalVendor && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4"
-          onClick={() => setCommercialModalVendor(null)}
-        >
+      {commercialModalVendor && (() => {
+        let parsedTypeDetails: Record<string, string> = {};
+        try {
+          parsedTypeDetails = JSON.parse(commercialModalVendor.typeDetailsJson || "{}") as Record<string, string>;
+        } catch {
+          parsedTypeDetails = {};
+        }
+        const typeEntries = Object.entries(parsedTypeDetails).filter(([, val]) => Boolean(val));
+        const attName = (commercialModalVendor.attachmentOriginalName || "").toLowerCase();
+        const isImageAtt = /\.(png|jpe?g|webp|gif)$/i.test(attName);
+        const isPdfAtt = /\.pdf$/i.test(attName);
+
+        return (
           <div
-            className="w-full max-w-lg rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 overflow-hidden shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
+            className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4"
+            onClick={() => setCommercialModalVendor(null)}
           >
-            <div className="px-5 py-3.5 bg-stanco-navy text-white flex items-center justify-between">
-              <div>
-                <h3 className="text-sm font-bold">
-                  Commercial Details — {commercialModalVendor.name}
-                </h3>
-                <p className="text-[11px] text-slate-300 mt-0.5">
-                  {commercialModalVendor.city || "Location not specified"} •{" "}
-                  {commercialModalVendor.approvalStatus} • {commercialModalVendor.status}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setCommercialModalVendor(null)}
-                className="text-slate-300 hover:text-white cursor-pointer"
-                aria-label="Close commercial details"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <div className="p-5 space-y-4 text-xs">
-              <div className="grid grid-cols-2 gap-3">
-                <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/70">
-                  <div className="text-[10.5px] font-bold uppercase tracking-wider text-slate-500">
-                    Invoiceable Days
-                  </div>
-                  <div className="text-sm font-extrabold text-stanco-navy dark:text-stanco-gold mt-1">
-                    {commercialModalVendor.invoiceableDays
-                      ? `${commercialModalVendor.invoiceableDays} Days`
-                      : "Not configured"}
-                  </div>
-                </div>
-                <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/70">
-                  <div className="text-[10.5px] font-bold uppercase tracking-wider text-slate-500">
-                    Primary Contact
-                  </div>
-                  <div className="font-bold text-slate-800 dark:text-slate-100 mt-1">
-                    {commercialModalVendor.contactPerson || "—"}
-                  </div>
-                  <div className="text-[11px] text-slate-500">
-                    {commercialModalVendor.phone || commercialModalVendor.email || "—"}
-                  </div>
-                </div>
-              </div>
-
-              <div>
-                <div className="text-[10.5px] font-bold uppercase tracking-wider text-slate-500 mb-1.5">
-                  Commercial Terms &amp; Fee Structure
-                </div>
-                <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 whitespace-pre-wrap leading-relaxed">
-                  {commercialModalVendor.commercialTerms?.trim()
-                    ? commercialModalVendor.commercialTerms
-                    : "No commercial terms recorded for this vendor."}
-                </div>
-              </div>
-
-              {commercialModalVendor.attachmentOriginalName && (
-                <div className="flex items-center justify-between gap-3 p-3 rounded-xl bg-amber-50/70 dark:bg-amber-950/20 border border-amber-200/70 dark:border-amber-800/50">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <Paperclip className="w-4 h-4 text-stanco-navy dark:text-stanco-gold shrink-0" />
-                    <span className="font-semibold text-slate-700 dark:text-slate-200 break-all">
-                      {commercialModalVendor.attachmentOriginalName}
+            <div
+              className="w-full max-w-2xl max-h-[90vh] flex flex-col rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 overflow-hidden shadow-2xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="px-5 py-3.5 bg-stanco-navy text-white flex items-center justify-between shrink-0">
+                <div>
+                  <div className="flex items-center gap-2">
+                    <h3 className="text-sm font-bold">{commercialModalVendor.name}</h3>
+                    <span className="px-2 py-0.5 rounded-full bg-[#FFCB05] text-[#102840] text-[10px] font-extrabold">
+                      {VENDOR_TYPE_LABELS[commercialModalVendor.vendorType] ||
+                        commercialModalVendor.vendorType ||
+                        "Staffing Agency"}
                     </span>
                   </div>
-                  <a
-                    href={`/api/vendors/${commercialModalVendor.id}/attachment`}
-                    download={commercialModalVendor.attachmentOriginalName}
-                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-stanco-navy text-white font-semibold hover:opacity-90 shrink-0"
-                  >
-                    <Download className="w-3.5 h-3.5" />
-                    Download
-                  </a>
+                  <p className="text-[11px] text-slate-300 mt-0.5">
+                    {commercialModalVendor.city || "Location not specified"} •{" "}
+                    {commercialModalVendor.approvalStatus} • {commercialModalVendor.status}
+                  </p>
                 </div>
-              )}
+                <button
+                  type="button"
+                  onClick={() => setCommercialModalVendor(null)}
+                  className="text-slate-300 hover:text-white cursor-pointer"
+                  aria-label="Close vendor details"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
 
-              <div className="flex justify-end pt-1">
+              <div className="p-5 space-y-4 text-xs overflow-y-auto flex-1">
+                {/* General Info */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/70 space-y-1">
+                    <div className="text-[10.5px] font-bold uppercase tracking-wider text-slate-500">
+                      Contact Information
+                    </div>
+                    <div className="font-bold text-slate-800 dark:text-slate-100">
+                      {commercialModalVendor.contactPerson || "—"}
+                    </div>
+                    <div className="text-[11px] text-slate-600 dark:text-slate-300">
+                      Phone: {commercialModalVendor.phone || "—"}
+                    </div>
+                    <div className="text-[11px] text-slate-600 dark:text-slate-300">
+                      Email: {commercialModalVendor.email || "—"}
+                    </div>
+                  </div>
+                  <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/70 space-y-1">
+                    <div className="text-[10.5px] font-bold uppercase tracking-wider text-slate-500">
+                      Location &amp; Billing
+                    </div>
+                    <div className="font-bold text-slate-800 dark:text-slate-100">
+                      {commercialModalVendor.city || "—"}
+                    </div>
+                    <div className="text-[11px] text-slate-600 dark:text-slate-300">
+                      Address: {commercialModalVendor.address || "—"}
+                    </div>
+                    <div className="text-[11px] font-bold text-stanco-navy dark:text-stanco-gold">
+                      Invoiceable Days:{" "}
+                      {commercialModalVendor.invoiceableDays
+                        ? `${commercialModalVendor.invoiceableDays} Days`
+                        : "Not configured"}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Type-Specific Details */}
+                {typeEntries.length > 0 && (
+                  <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 space-y-2">
+                    <div className="text-[10.5px] font-bold uppercase tracking-wider text-slate-500">
+                      {VENDOR_TYPE_LABELS[commercialModalVendor.vendorType] || "Vendor"} Specific Details
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      {typeEntries.map(([label, val]) => (
+                        <div key={label}>
+                          <span className="text-slate-500 font-semibold">{label}: </span>
+                          <span className="text-slate-800 dark:text-slate-100 font-bold">{val}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* Commercials */}
+                <div>
+                  <div className="text-[10.5px] font-bold uppercase tracking-wider text-slate-500 mb-1.5">
+                    Commercial Terms &amp; Fee Structure
+                  </div>
+                  <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 whitespace-pre-wrap leading-relaxed">
+                    {commercialModalVendor.commercialTerms?.trim()
+                      ? commercialModalVendor.commercialTerms
+                      : "No commercial terms recorded for this vendor."}
+                  </div>
+                </div>
+
+                {/* Attachment with Inline Preview + Download */}
+                {commercialModalVendor.attachmentOriginalName && (
+                  <div className="rounded-xl bg-amber-50/70 dark:bg-amber-950/20 border border-amber-200/70 dark:border-amber-800/50 p-3 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <Paperclip className="w-4 h-4 text-stanco-navy dark:text-stanco-gold shrink-0" />
+                        <span className="font-semibold text-slate-700 dark:text-slate-200 break-all">
+                          {commercialModalVendor.attachmentOriginalName}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        {(isImageAtt || isPdfAtt) && (
+                          <button
+                            type="button"
+                            onClick={() => setPreviewAttachment((v) => !v)}
+                            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#FFCB05] text-[#102840] font-bold hover:brightness-95 cursor-pointer"
+                          >
+                            <Eye className="w-3.5 h-3.5" />
+                            {previewAttachment ? "Hide Preview" : "Preview"}
+                          </button>
+                        )}
+                        <a
+                          href={`/api/vendors/${commercialModalVendor.id}/attachment?download=1`}
+                          download={commercialModalVendor.attachmentOriginalName}
+                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-stanco-navy text-white font-semibold hover:opacity-90"
+                        >
+                          <Download className="w-3.5 h-3.5" />
+                          Download
+                        </a>
+                      </div>
+                    </div>
+
+                    {previewAttachment && (
+                      <div className="rounded-xl overflow-hidden border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900">
+                        {isImageAtt ? (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img
+                            src={`/api/vendors/${commercialModalVendor.id}/attachment`}
+                            alt={commercialModalVendor.attachmentOriginalName}
+                            className="max-h-80 w-full object-contain mx-auto"
+                          />
+                        ) : isPdfAtt ? (
+                          <iframe
+                            src={`/api/vendors/${commercialModalVendor.id}/attachment`}
+                            title={commercialModalVendor.attachmentOriginalName}
+                            className="w-full h-80 border-0"
+                          />
+                        ) : null}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* Audit Metadata & Approval History */}
+                <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 space-y-2">
+                  <div className="text-[10.5px] font-bold uppercase tracking-wider text-slate-500">
+                    Audit &amp; Approval Metadata
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-[11px]">
+                    <div>
+                      <span className="text-slate-500">Submitted By: </span>
+                      <strong>{commercialModalVendor.submittedBy || "System"}</strong>
+                    </div>
+                    <div>
+                      <span className="text-slate-500">Reviewed By: </span>
+                      <strong>{commercialModalVendor.reviewedBy || "—"}</strong>
+                    </div>
+                    <div>
+                      <span className="text-slate-500">Created On: </span>
+                      <strong>{new Date(commercialModalVendor.createdAt).toLocaleDateString()}</strong>
+                    </div>
+                  </div>
+                  {commercialModalVendor.rejectionRemarks && (
+                    <div className="text-[11px] text-rose-600 dark:text-rose-400 font-semibold">
+                      Rejection Remarks: {commercialModalVendor.rejectionRemarks}
+                    </div>
+                  )}
+                  {commercialModalVendor.approvalHistory.length > 0 && (
+                    <div className="pt-1 border-t border-slate-200 dark:border-slate-700 space-y-1">
+                      {commercialModalVendor.approvalHistory.slice(0, 5).map((h) => (
+                        <div key={h.id} className="text-[11px] text-slate-600 dark:text-slate-300 flex justify-between gap-2">
+                          <span>
+                            <strong>{h.action}</strong> by {h.actorName}
+                            {h.remarks ? ` — ${h.remarks}` : ""}
+                          </span>
+                          <span className="text-slate-400 shrink-0">
+                            {new Date(h.createdAt).toLocaleDateString()}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              <div className="px-5 py-3 border-t border-slate-200 dark:border-slate-700 flex justify-end shrink-0">
                 <button
                   type="button"
                   onClick={() => setCommercialModalVendor(null)}
@@ -1016,8 +1407,8 @@ export function VendorCollegeManagementClient({
               </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* Vendor Approval Timeline Modal */}
       {vendorTimeline && (

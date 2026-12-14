@@ -295,7 +295,24 @@ export function parseFlexibleDate(raw: string): string | null {
     }
   }
 
-  // "26th Dec 2026", "26 Dec 2026", etc.
+  // "28-Dec-2026", "26th Dec 2026", "26 Dec 2026", etc.
+  const dmyText = s.match(/^(\d{1,2})[-\s]([A-Za-z]{3,9})[-\s](\d{2,4})$/);
+  if (dmyText) {
+    const months: Record<string, number> = {
+      jan: 1, january: 1, feb: 2, february: 2, mar: 3, march: 3,
+      apr: 4, april: 4, may: 5, jun: 6, june: 6, jul: 7, july: 7,
+      aug: 8, august: 8, sep: 9, sept: 9, september: 9, oct: 10, october: 10,
+      nov: 11, november: 11, dec: 12, december: 12,
+    };
+    const day = Number(dmyText[1]);
+    const m = months[dmyText[2].toLowerCase()];
+    let year = Number(dmyText[3]);
+    if (year < 100) year += 2000;
+    if (m && day >= 1 && day <= 31 && year >= 2000 && year <= 2040) {
+      return `${year}-${String(m).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+    }
+  }
+
   const cleaned = s.replace(/(\d+)(st|nd|rd|th)\b/gi, "$1");
   const parsed = new Date(cleaned);
   if (!Number.isNaN(parsed.getTime()) && parsed.getFullYear() >= 2000 && parsed.getFullYear() <= 2040) {
@@ -307,41 +324,208 @@ export function parseFlexibleDate(raw: string): string | null {
   return null;
 }
 
-export async function readWorksheetRows(
+function decodeXmlEntities(str: string): string {
+  return str
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&#(\d+);/g, (_, dec) => String.fromCharCode(Number(dec)))
+    .replace(/&#x([0-9a-fA-F]+);/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
+}
+
+function colRefToIndex(ref: string): number {
+  const letters = ref.replace(/[^A-Z]/gi, "").toUpperCase();
+  let col = 0;
+  for (let i = 0; i < letters.length; i++) {
+    col = col * 26 + (letters.charCodeAt(i) - 64);
+  }
+  return col;
+}
+
+function normalizeExcelHeader(raw: string): string {
+  return raw
+    .toLowerCase()
+    .replace(/[:*]+/g, "")
+    .replace(/[\s_]+/g, " ")
+    .trim();
+}
+
+async function readWorksheetRowsWithZip(
   buffer: Buffer,
   preferredSheetName?: string
 ): Promise<Array<{ rowNumber: number; values: Record<string, string> }>> {
-  const wb = new ExcelJS.Workbook();
-  await wb.xlsx.load(buffer as unknown as ArrayBuffer);
+  const zip = await JSZip.loadAsync(buffer);
+  const fileLookup = new Map<string, JSZip.JSZipObject>();
+  for (const [key, obj] of Object.entries(zip.files)) {
+    if (!obj.dir) fileLookup.set(key.toLowerCase(), obj);
+  }
 
-  const ws =
-    (preferredSheetName ? wb.getWorksheet(preferredSheetName) : undefined) ||
-    wb.worksheets[0];
-  if (!ws) return [];
+  // 1. Parse sharedStrings.xml (if present)
+  const sharedStrings: string[] = [];
+  const ssFile = fileLookup.get("xl/sharedstrings.xml");
+  if (ssFile) {
+    const ssXml = await ssFile.async("string");
+    const siMatches = ssXml.matchAll(/<(?:\w+:)?si\b[^>]*>([\s\S]*?)<\/(?:\w+:)?si>/gi);
+    for (const m of siMatches) {
+      const tMatches = m[1].matchAll(/<(?:\w+:)?t\b[^>]*>([\s\S]*?)<\/(?:\w+:)?t>/gi);
+      let text = "";
+      for (const tm of tMatches) {
+        text += decodeXmlEntities(tm[1]);
+      }
+      sharedStrings.push(text.trim());
+    }
+  }
 
-  const headerRow = ws.getRow(1);
+  // 2. Resolve target worksheet path from workbook.xml + rels
+  let sheetPath = "xl/worksheets/sheet1.xml";
+  const wbFile = fileLookup.get("xl/workbook.xml");
+  const relsFile = fileLookup.get("xl/_rels/workbook.xml.rels");
+  if (wbFile && relsFile) {
+    const wbXml = await wbFile.async("string");
+    const relsXml = await relsFile.async("string");
+    const relMap = new Map<string, string>();
+    for (const rm of relsXml.matchAll(/<(?:\w+:)?Relationship\b([^>]+)\/?>/gi)) {
+      const attrs = rm[1];
+      const id = attrs.match(/\bId="([^"]+)"/i)?.[1];
+      const target = attrs.match(/\bTarget="([^"]+)"/i)?.[1];
+      if (id && target) {
+        const cleanTarget = target.replace(/^\/+/, "");
+        relMap.set(id, cleanTarget.startsWith("xl/") ? cleanTarget : `xl/${cleanTarget}`);
+      }
+    }
+
+    const sheets: Array<{ name: string; rId: string }> = [];
+    for (const sm of wbXml.matchAll(/<(?:\w+:)?sheet\b([^>]+)\/?>/gi)) {
+      const attrs = sm[1];
+      const name = attrs.match(/\bname="([^"]+)"/i)?.[1] || "";
+      const rId = attrs.match(/\b(?:\w+:)?id="([^"]+)"/i)?.[1] || "";
+      if (rId) sheets.push({ name: decodeXmlEntities(name), rId });
+    }
+
+    const picked =
+      (preferredSheetName
+        ? sheets.find((s) => s.name.toLowerCase() === preferredSheetName.toLowerCase())
+        : undefined) || sheets[0];
+    if (picked && relMap.get(picked.rId)) {
+      sheetPath = relMap.get(picked.rId)!;
+    }
+  }
+
+  const wsFile =
+    fileLookup.get(sheetPath.toLowerCase()) ||
+    Array.from(fileLookup.entries()).find(([k]) => /^xl\/worksheets\/sheet\d+\.xml$/.test(k))?.[1];
+  if (!wsFile) return [];
+
+  const wsXml = await wsFile.async("string");
+  const rawTable = new Map<number, Map<number, string>>();
+
+  for (const rowMatch of wsXml.matchAll(/<(?:\w+:)?row\b([^>]*)>([\s\S]*?)<\/(?:\w+:)?row>/gi)) {
+    const rowAttrs = rowMatch[1];
+    const rowNum = Number(rowAttrs.match(/\br="(\d+)"/i)?.[1] || 0);
+    if (!rowNum) continue;
+
+    const rowCells = new Map<number, string>();
+    let seqCol = 1;
+    for (const cellMatch of rowMatch[2].matchAll(/<(?:\w+:)?c\b([^>]*)(?:\/>|>([\s\S]*?)<\/(?:\w+:)?c>)/gi)) {
+      const cellAttrs = cellMatch[1];
+      const cellBody = cellMatch[2] || "";
+      const ref = cellAttrs.match(/\br="([A-Z]+\d+)"/i)?.[1];
+      const colIdx = ref ? colRefToIndex(ref) : seqCol;
+      seqCol = colIdx + 1;
+
+      const cellType = cellAttrs.match(/\bt="([^"]+)"/i)?.[1] || "";
+      let val = "";
+
+      if (cellType === "inlineStr") {
+        for (const tm of cellBody.matchAll(/<(?:\w+:)?t\b[^>]*>([\s\S]*?)<\/(?:\w+:)?t>/gi)) {
+          val += decodeXmlEntities(tm[1]);
+        }
+      } else {
+        const vText = cellBody.match(/<(?:\w+:)?v\b[^>]*>([\s\S]*?)<\/(?:\w+:)?v>/i)?.[1] || "";
+        if (cellType === "s") {
+          const idx = Number(vText);
+          val = Number.isInteger(idx) && sharedStrings[idx] !== undefined ? sharedStrings[idx] : "";
+        } else {
+          val = decodeXmlEntities(vText);
+        }
+      }
+      rowCells.set(colIdx, val.trim());
+    }
+    rawTable.set(rowNum, rowCells);
+  }
+
+  const headerMap = rawTable.get(1);
+  if (!headerMap) return [];
   const headers: string[] = [];
-  headerRow.eachCell((cell, colNumber) => {
-    headers[colNumber] = cellToString(cell.value).toLowerCase().replace(/\s+/g, " ");
-  });
+  for (const [colIdx, hVal] of headerMap.entries()) {
+    const norm = normalizeExcelHeader(hVal);
+    if (norm) headers[colIdx] = norm;
+  }
 
   const rows: Array<{ rowNumber: number; values: Record<string, string> }> = [];
-  ws.eachRow((row, rowNumber) => {
-    if (rowNumber === 1) return;
+  const sortedRowNums = Array.from(rawTable.keys()).sort((a, b) => a - b);
+  for (const rowNumber of sortedRowNums) {
+    if (rowNumber === 1) continue;
+    const rowCells = rawTable.get(rowNumber)!;
     const record: Record<string, string> = {};
     let hasAnyValue = false;
-    headers.forEach((header, colNumber) => {
+    headers.forEach((header, colIdx) => {
       if (!header) return;
-      const str = cellToString(row.getCell(colNumber).value);
+      const str = (rowCells.get(colIdx) || "").trim();
       if (str) hasAnyValue = true;
       record[header] = str;
     });
     if (hasAnyValue) {
       rows.push({ rowNumber, values: record });
     }
-  });
+  }
 
   return rows;
+}
+
+export async function readWorksheetRows(
+  buffer: Buffer,
+  preferredSheetName?: string
+): Promise<Array<{ rowNumber: number; values: Record<string, string> }>> {
+  try {
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.load(buffer as unknown as ArrayBuffer);
+
+    const ws =
+      (preferredSheetName ? wb.getWorksheet(preferredSheetName) : undefined) ||
+      wb.worksheets[0];
+    if (!ws) {
+      return await readWorksheetRowsWithZip(buffer, preferredSheetName);
+    }
+
+    const headerRow = ws.getRow(1);
+    const headers: string[] = [];
+    headerRow.eachCell((cell, colNumber) => {
+      headers[colNumber] = normalizeExcelHeader(cellToString(cell.value));
+    });
+
+    const rows: Array<{ rowNumber: number; values: Record<string, string> }> = [];
+    ws.eachRow((row, rowNumber) => {
+      if (rowNumber === 1) return;
+      const record: Record<string, string> = {};
+      let hasAnyValue = false;
+      headers.forEach((header, colNumber) => {
+        if (!header) return;
+        const str = cellToString(row.getCell(colNumber).value);
+        if (str) hasAnyValue = true;
+        record[header] = str;
+      });
+      if (hasAnyValue) {
+        rows.push({ rowNumber, values: record });
+      }
+    });
+
+    return rows;
+  } catch {
+    return await readWorksheetRowsWithZip(buffer, preferredSheetName);
+  }
 }
 
 export async function extractZipAttachments(
